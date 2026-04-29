@@ -11,6 +11,30 @@ from .detection_coordinator import (
 )
 from .alert_service import AlertService, AlertConfig
 from .service_factory import ServiceFactory, ServiceConfig, create_coordinator_with_config, create_default_config
+from .dialect_voice_service import (
+    DialectVoiceService, VoiceConfig,
+    DialectType, DIALECT_NAMES,
+    NORTHEAST_PRAISE_MESSAGES, STANDARD_PRAISE_MESSAGES
+)
+from .ambient_light_service import (
+    AmbientLightService, LightConfig, LightLevel,
+    LIGHT_LEVEL_NAMES, UIStylePreset,
+    DARK_MODE_STYLE, NORMAL_MODE_STYLE, BRIGHT_MODE_STYLE
+)
+from .smart_pomodoro_service import (
+    SmartPomodoroService, PomodoroConfig, PomodoroPhase,
+    PomodoroSession, PomodoroStatistics, PHASE_NAMES
+)
+from .ar_virtual_coach_service import (
+    ARVirtualCoachService, ARCoachConfig, ReferencePosture,
+    PostureDeviation, ARCoachResult, PostureAssessment,
+    POSTURE_ASSESSMENT_NAMES
+)
+from .cloud_sync_service import (
+    CloudSyncService, SyncConfig, SyncStatus, SyncTarget,
+    SyncRecord, HealthReportData, EncryptionUtils,
+    SYNC_STATUS_NAMES, ISyncProvider
+)
 
 __all__ = [
     'EventBus', 'EventType', 'Event', 'global_event_bus',
@@ -31,5 +55,39 @@ __all__ = [
     'ServiceFactory',
     'ServiceConfig',
     'create_coordinator_with_config',
-    'create_default_config'
+    'create_default_config',
+    'DialectVoiceService',
+    'VoiceConfig',
+    'DialectType',
+    'DIALECT_NAMES',
+    'AmbientLightService',
+    'LightConfig',
+    'LightLevel',
+    'LIGHT_LEVEL_NAMES',
+    'UIStylePreset',
+    'DARK_MODE_STYLE',
+    'NORMAL_MODE_STYLE',
+    'BRIGHT_MODE_STYLE',
+    'SmartPomodoroService',
+    'PomodoroConfig',
+    'PomodoroPhase',
+    'PomodoroSession',
+    'PomodoroStatistics',
+    'PHASE_NAMES',
+    'ARVirtualCoachService',
+    'ARCoachConfig',
+    'ReferencePosture',
+    'PostureDeviation',
+    'ARCoachResult',
+    'PostureAssessment',
+    'POSTURE_ASSESSMENT_NAMES',
+    'CloudSyncService',
+    'SyncConfig',
+    'SyncStatus',
+    'SyncTarget',
+    'SyncRecord',
+    'HealthReportData',
+    'EncryptionUtils',
+    'SYNC_STATUS_NAMES',
+    'ISyncProvider'
 ]
