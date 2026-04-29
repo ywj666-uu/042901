@@ -43,6 +43,18 @@ from .context_aware_service import (
     PraiseDecayConfig, EmergencyConfig,
     EMERGENCY_MESSAGES_BY_DIALECT,
 )
+from .event_system import (
+    ContextEvent, EventDispatcher, EventFactory,
+    EventPriority, EventCategory, EventChannel,
+    VisualEffectType,
+    IEventHandler, VoiceEventHandler, VisualEventHandler
+)
+from .context_aware_service_v2 import (
+    ContextAwareServiceV2,
+    DebounceConfig,
+    LightVisualPriorityConfig,
+    StateBuffer
+)
 
 __all__ = [
     'EventBus', 'EventType', 'Event', 'global_event_bus',
@@ -109,4 +121,18 @@ __all__ = [
     'PraiseDecayConfig',
     'EmergencyConfig',
     'EMERGENCY_MESSAGES_BY_DIALECT',
+    'ContextEvent',
+    'EventDispatcher',
+    'EventFactory',
+    'EventPriority',
+    'EventCategory',
+    'EventChannel',
+    'VisualEffectType',
+    'IEventHandler',
+    'VoiceEventHandler',
+    'VisualEventHandler',
+    'ContextAwareServiceV2',
+    'DebounceConfig',
+    'LightVisualPriorityConfig',
+    'StateBuffer',
 ]
