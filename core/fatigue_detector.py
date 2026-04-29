@@ -1,6 +1,6 @@
 import time
 from collections import deque
-from typing import Dict, Optional
+from typing import Dict, Optional, Any
 
 
 class FatigueDetector:
@@ -20,27 +20,27 @@ class FatigueDetector:
         self.mar_threshold = mar_threshold
         self.mar_consec_frames = mar_consec_frames
         
-        self.ear_counter = 0
-        self.mar_counter = 0
-        self.eyes_closed_start_time = None
-        self.yawning_start_time = None
+        self.ear_counter: int = 0
+        self.mar_counter: int = 0
+        self.eyes_closed_start_time: Optional[float] = None
+        self.yawning_start_time: Optional[float] = None
         
-        self.eye_blink_count = 0
-        self.yawn_count = 0
-        self.fatigue_score = 0.0
+        self.eye_blink_count: int = 0
+        self.yawn_count: int = 0
+        self.fatigue_score: float = 0.0
         
-        self.ear_history = deque(maxlen=history_size)
-        self.mar_history = deque(maxlen=history_size)
+        self.ear_history: Any = deque(maxlen=history_size)
+        self.mar_history: Any = deque(maxlen=history_size)
         
-        self.eyes_closed_duration = 0.0
-        self.yawning_duration = 0.0
-        self.eyes_closed_total = 0.0
-        self.yawning_total = 0.0
+        self.eyes_closed_duration: float = 0.0
+        self.yawning_duration: float = 0.0
+        self.eyes_closed_total: float = 0.0
+        self.yawning_total: float = 0.0
         
-        self.is_eyes_closed = False
-        self.is_yawning = False
-        
-    def update(self, ear: float, mar: float) -> Dict:
+        self.is_eyes_closed: bool = False
+        self.is_yawning: bool = False
+    
+    def update(self, ear: float, mar: float) -> Dict[str, Any]:
         current_time = time.time()
         
         self.ear_history.append(ear)
@@ -103,7 +103,7 @@ class FatigueDetector:
         }
     
     def _calculate_fatigue_score(self) -> float:
-        score = 0.0
+        score: float = 0.0
         
         if self.ear_history:
             avg_ear = sum(self.ear_history) / len(self.ear_history)
@@ -142,7 +142,7 @@ class FatigueDetector:
         else:
             return (0, 0, 255)
     
-    def reset(self):
+    def reset(self) -> None:
         self.ear_counter = 0
         self.mar_counter = 0
         self.eyes_closed_start_time = None

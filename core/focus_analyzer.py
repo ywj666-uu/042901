@@ -1,7 +1,7 @@
 import time
 from collections import deque
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 
 class FocusAnalyzer:
@@ -13,43 +13,43 @@ class FocusAnalyzer:
                  history_size: int = 500):
         self.distracted_threshold = distracted_threshold
         
-        self.session_start_time = time.time()
-        self.last_update_time = time.time()
+        self.session_start_time: float = time.time()
+        self.last_update_time: float = time.time()
         
-        self.focus_duration = 0.0
-        self.distracted_duration = 0.0
+        self.focus_duration: float = 0.0
+        self.distracted_duration: float = 0.0
         
-        self.distracted_count = 0
-        self.distracted_start_time = None
-        self.current_distracted_duration = 0.0
+        self.distracted_count: int = 0
+        self.distracted_start_time: Optional[float] = None
+        self.current_distracted_duration: float = 0.0
         
-        self.is_distracted = False
+        self.is_distracted: bool = False
         
-        self.focus_history = deque(maxlen=history_size)
-        self.distraction_events: List[Dict] = []
-        self.focus_blocks: List[Dict] = []
+        self.focus_history: Any = deque(maxlen=history_size)
+        self.distraction_events: List[Dict[str, Any]] = []
+        self.focus_blocks: List[Dict[str, Any]] = []
         
-        self.current_focus_block_start = None
-        self.focus_score = 1.0
+        self.current_focus_block_start: Optional[float] = None
+        self.focus_score: float = 1.0
         
-        self.total_eye_blinks = 0
-        self.total_yawns = 0
-        self.total_bad_posture = 0
+        self.total_eye_blinks: int = 0
+        self.total_yawns: int = 0
+        self.total_bad_posture: int = 0
         
-        self.last_activity_time = time.time()
-        
+        self.last_activity_time: float = time.time()
+    
     def update(self, 
                is_eyes_closed: bool,
                is_yawning: bool,
                is_bad_posture: bool,
                fatigue_score: float,
-               posture_score: float) -> Dict:
+               posture_score: float) -> Dict[str, Any]:
         current_time = time.time()
         time_delta = current_time - self.last_update_time
         self.last_update_time = current_time
         
-        distracted = False
-        distracted_reason = []
+        distracted: bool = False
+        distracted_reason: List[str] = []
         
         if is_eyes_closed:
             distracted = True
@@ -144,13 +144,11 @@ class FocusAnalyzer:
         focused_count = sum(1 for item in recent_focus if item["is_focused"])
         focus_ratio = focused_count / len(recent_focus) if recent_focus else 1.0
         
+        distraction_penalty: float = 0.0
         if self.is_distracted:
             distraction_penalty = min(0.3, self.current_distracted_duration * 0.05)
-        else:
-            distraction_penalty = 0.0
         
         fatigue_penalty = fatigue_score * 0.3
-        
         posture_penalty = (1.0 - posture_score) * 0.2
         
         score = focus_ratio * 0.5 - distraction_penalty - fatigue_penalty - posture_penalty
@@ -178,7 +176,7 @@ class FocusAnalyzer:
         else:
             return (0, 0, 255)
     
-    def get_session_statistics(self) -> Dict:
+    def get_session_statistics(self) -> Dict[str, Any]:
         current_time = time.time()
         total_duration = current_time - self.session_start_time
         
@@ -196,11 +194,11 @@ class FocusAnalyzer:
         
         focus_ratio = self.focus_duration / total_duration
         
-        avg_focus_block = 0
+        avg_focus_block: float = 0.0
         if self.focus_blocks:
             avg_focus_block = sum(b["duration"] for b in self.focus_blocks) / len(self.focus_blocks)
         
-        avg_distraction = 0
+        avg_distraction: float = 0.0
         valid_distractions = [e for e in self.distraction_events if e["end_time"] is not None]
         if valid_distractions:
             avg_distraction = sum(e["duration"] for e in valid_distractions) / len(valid_distractions)
@@ -217,13 +215,13 @@ class FocusAnalyzer:
         }
     
     def get_distraction_reasons_summary(self) -> Dict[str, int]:
-        reason_counts = {}
+        reason_counts: Dict[str, int] = {}
         for event in self.distraction_events:
             for reason in event["reasons"]:
                 reason_counts[reason] = reason_counts.get(reason, 0) + 1
         return reason_counts
     
-    def reset(self):
+    def reset(self) -> None:
         self.session_start_time = time.time()
         self.last_update_time = time.time()
         

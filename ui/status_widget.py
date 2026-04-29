@@ -3,10 +3,11 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QProgressBar, QGroupBox, QGridLayout, QFrame)
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QColor
+from typing import Optional, Dict, Any, List
 
 
 class StatusBar(QProgressBar):
-    def __init__(self, parent=None, show_percentage: bool = True):
+    def __init__(self, parent: Any = None, show_percentage: bool = True):
         super().__init__(parent)
         self._show_percentage = show_percentage
         self.setRange(0, 100)
@@ -48,7 +49,7 @@ class StatusBar(QProgressBar):
 
 
 class StatusCard(QFrame):
-    def __init__(self, title: str, icon: str = "", parent=None):
+    def __init__(self, title: str, icon: str = "", parent: Any = None):
         super().__init__(parent)
         self.setFrameStyle(QFrame.StyledPanel)
         self.setStyleSheet("""
@@ -94,7 +95,7 @@ class StatusCard(QFrame):
 
 
 class AlertLabel(QLabel):
-    def __init__(self, parent=None):
+    def __init__(self, parent: Any = None):
         super().__init__(parent)
         self.setAlignment(Qt.AlignCenter)
         self.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
@@ -146,7 +147,7 @@ class AlertLabel(QLabel):
 
 
 class StatusWidget(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, parent: Any = None):
         super().__init__(parent)
         self._init_ui()
         
@@ -248,7 +249,7 @@ class StatusWidget(QWidget):
         
         layout.addStretch()
     
-    def _create_stat_label(self, title: str, value: str) -> QVBoxLayout:
+    def _create_stat_label(self, title: str, value: str) -> Any:
         layout = QVBoxLayout()
         layout.setSpacing(2)
         
@@ -267,7 +268,7 @@ class StatusWidget(QWidget):
         
         return layout
     
-    def _create_detail_label(self, title: str, value: str) -> QHBoxLayout:
+    def _create_detail_label(self, title: str, value: str) -> Any:
         layout = QHBoxLayout()
         layout.setSpacing(10)
         
@@ -289,7 +290,7 @@ class StatusWidget(QWidget):
     def update_focus_status(self, score: float, level: str, info_text: str = ""):
         self.focus_card.update_status(score, level, info_text)
     
-    def update_posture_status(self, score: float, level: str, issues: list = None):
+    def update_posture_status(self, score: float, level: str, issues: Optional[List] = None):
         info_text = " | ".join(issues) if issues else "坐姿正常"
         self.posture_card.update_status(score, level, info_text)
     
@@ -316,13 +317,13 @@ class StatusWidget(QWidget):
         self._update_label_value(self.distract_count_label, str(distract_count))
         self._update_label_value(self.bad_posture_label, str(bad_posture_count))
     
-    def _update_label_value(self, layout: QHBoxLayout, value: str):
+    def _update_label_value(self, layout: Any, value: str):
         if layout and layout.count() > 0:
             value_label = layout.itemAt(layout.count() - 1).widget()
             if value_label:
                 value_label.setText(value)
     
-    def _update_label_text(self, layout: QVBoxLayout, text: str, is_title: bool = False):
+    def _update_label_text(self, layout: Any, text: str, is_title: bool = False):
         if layout and layout.count() > 0:
             idx = 0 if is_title else 1
             label = layout.itemAt(idx).widget()

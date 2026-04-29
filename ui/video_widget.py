@@ -3,10 +3,11 @@ import numpy as np
 from PyQt5.QtWidgets import QLabel, QSizePolicy
 from PyQt5.QtCore import Qt, QTimer, QSize
 from PyQt5.QtGui import QImage, QPixmap
+from typing import Any, Optional
 
 
 class VideoWidget(QLabel):
-    def __init__(self, parent=None):
+    def __init__(self, parent: Any = None):
         super().__init__(parent)
         
         self.setMinimumSize(640, 480)
@@ -30,10 +31,10 @@ class VideoWidget(QLabel):
             }
         """)
         
-        self._frame = None
-        self._show_landmarks = True
+        self._frame: Any = None
+        self._show_landmarks: bool = True
     
-    def set_frame(self, frame: np.ndarray):
+    def set_frame(self, frame: Any):
         if frame is None:
             self._frame = None
             self.setText(self._default_text)
@@ -63,7 +64,7 @@ class VideoWidget(QLabel):
     def toggle_landmarks(self, show: bool):
         self._show_landmarks = show
     
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: Any):
         super().resizeEvent(event)
         if self._frame is not None:
             self._update_display()

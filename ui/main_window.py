@@ -1,370 +1,68 @@
-import cv2
-import numpy as np
 import sys
 import os
 import threading
 from datetime import datetime
 from pathlib import Path
+from typing import Optional, Dict, Any, Callable
 
 from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                              QToolBar, QAction, QStatusBar, QSplitter, QMessageBox,
                              QFileDialog, QMenu, QTabWidget, QLabel)
-from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject
+from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject, QSize
 from PyQt5.QtGui import QFont, QIcon, QColor
 
-from core import PoseDetector, FaceDetector, FatigueDetector, PostureDetector, FocusAnalyzer
-from utils import VoiceAlert, ReportGenerator
+from services import DetectionCoordinator, CoordinatorConfig
 from .video_widget import VideoWidget
 from .status_widget import StatusWidget
 from .settings_dialog import SettingsDialog
 
 
-class DetectionWorker(QObject):
-    frame_ready = pyqtSignal(np.ndarray)
+class SignalBridge(QObject):
+    frame_ready = pyqtSignal(object)
     metrics_ready = pyqtSignal(dict)
     alert_signal = pyqtSignal(str, str)
-    
-    def __init__(self, config: dict):
-        super().__init__()
-        self.config = config
-        self._running = False
-        self._paused = False
-        self._frame_lock = threading.Lock()
-        
-        self.face_detector = FaceDetector(
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5
-        )
-        self.pose_detector = PoseDetector(
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5
-        )
-        
-        self.fatigue_detector = FatigueDetector(
-            ear_threshold=config["detection"]["ear_threshold"],
-            mar_threshold=config["detection"]["mar_threshold"]
-        )
-        self.posture_detector = PostureDetector(
-            head_tilt_threshold=config["detection"]["head_tilt_threshold"],
-            head_yaw_threshold=config["detection"]["head_yaw_threshold"],
-            head_pitch_threshold=config["detection"]["head_pitch_threshold"]
-        )
-        self.focus_analyzer = FocusAnalyzer()
-        
-        self.voice_alert = VoiceAlert(
-            cooldown_period=config["alert"]["cooldown_period"],
-            enabled=config["alert"]["voice_enabled"],
-            voice_rate=config["alert"]["voice_rate"],
-            voice_volume=config["alert"]["voice_volume"]
-        )
-        self.voice_alert.start()
-        
-        self.report_generator = ReportGenerator()
-        self.report_generator.start_new_session()
-        
-        self.cap = None
-        self.camera_index = config["display"]["camera_index"]
-        
-        self._last_alert_time = {
-            "fatigue": 0,
-            "posture": 0,
-            "distraction": 0
-        }
-    
-    def start(self):
-        self._running = True
-        self._paused = False
-        self._start_camera()
-        
-        self.detection_thread = threading.Thread(target=self._detection_loop, daemon=True)
-        self.detection_thread.start()
-    
-    def stop(self):
-        self._running = False
-        if self.cap and self.cap.isOpened():
-            self.cap.release()
-        self.voice_alert.stop()
-        
-        if self.report_generator.current_session:
-            self.report_generator.end_current_session()
-            self.report_generator.save_session_json()
-    
-    def pause(self):
-        self._paused = True
-    
-    def resume(self):
-        self._paused = False
-    
-    def _start_camera(self):
-        if self.cap:
-            self.cap.release()
-        
-        self.cap = cv2.VideoCapture(self.camera_index)
-        self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        self.cap.set(cv2.CAP_PROP_FPS, 30)
-    
-    def _detection_loop(self):
-        while self._running:
-            if self._paused:
-                import time
-                time.sleep(0.1)
-                continue
-            
-            if not self.cap or not self.cap.isOpened():
-                import time
-                time.sleep(0.5)
-                self._start_camera()
-                continue
-            
-            ret, frame = self.cap.read()
-            if not ret:
-                continue
-            
-            frame = cv2.flip(frame, 1)
-            
-            face_detected = self.face_detector.detect(frame)
-            pose_detected = self.pose_detector.detect(frame)
-            
-            metrics = {
-                "face_detected": face_detected,
-                "pose_detected": pose_detected,
-                "ear": {"left_ear": 0.0, "right_ear": 0.0, "avg_ear": 0.0},
-                "mar": 0.0,
-                "head_angles": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
-                "fatigue": {},
-                "posture": {},
-                "focus": {}
-            }
-            
-            if face_detected:
-                face_metrics = self.face_detector.get_all_metrics()
-                metrics["ear"] = face_metrics["ear"]
-                metrics["mar"] = face_metrics["mar"]
-                metrics["head_angles"] = face_metrics["head_angles"]
-                
-                if self.config["display"]["show_eye_contours"]:
-                    frame = self.face_detector.draw_eye_contours(frame)
-                if self.config["display"]["show_mouth_contour"]:
-                    frame = self.face_detector.draw_mouth_contour(frame)
-                
-                fatigue_metrics = self.fatigue_detector.update(
-                    face_metrics["ear"]["avg_ear"],
-                    face_metrics["mar"]
-                )
-                metrics["fatigue"] = fatigue_metrics
-            
-            pose_metrics = {}
-            if pose_detected:
-                pose_metrics = self.pose_detector.get_posture_metrics(frame.shape)
-                
-                if self.config["display"]["show_landmarks"]:
-                    frame = self.pose_detector.draw_landmarks(frame)
-            
-            if face_detected:
-                head_angles = (
-                    metrics["head_angles"]["pitch"],
-                    metrics["head_angles"]["yaw"],
-                    metrics["head_angles"]["roll"]
-                )
-                
-                posture_metrics = self.posture_detector.update(
-                    head_angles,
-                    pose_metrics if pose_metrics else {"forward_head_distance": 0.0, "shoulder_symmetry": 1.0}
-                )
-                metrics["posture"] = posture_metrics
-            
-            if metrics["fatigue"] and metrics["posture"]:
-                focus_metrics = self.focus_analyzer.update(
-                    metrics["fatigue"].get("is_eyes_closed", False),
-                    metrics["fatigue"].get("is_yawning", False),
-                    metrics["posture"].get("is_bad_posture", False),
-                    metrics["fatigue"].get("fatigue_score", 0.0),
-                    metrics["posture"].get("posture_score", 1.0)
-                )
-                metrics["focus"] = focus_metrics
-                
-                self.report_generator.update_session_data(
-                    focus_score=focus_metrics.get("focus_score", 0.0),
-                    fatigue_score=metrics["fatigue"].get("fatigue_score", 0.0),
-                    posture_score=metrics["posture"].get("posture_score", 1.0),
-                    focus_duration=focus_metrics.get("focus_duration", 0.0),
-                    distracted_duration=focus_metrics.get("distracted_duration", 0.0),
-                    distraction_count=focus_metrics.get("distracted_count", 0),
-                    yawn_count=metrics["fatigue"].get("yawn_count", 0),
-                    eye_blink_count=metrics["fatigue"].get("eye_blink_count", 0),
-                    eyes_closed_total=metrics["fatigue"].get("eyes_closed_total", 0.0),
-                    bad_posture_count=metrics["posture"].get("bad_posture_count", 0),
-                    bad_posture_total=metrics["posture"].get("bad_posture_total", 0.0),
-                    posture_issues={},
-                    head_tilt=metrics["posture"].get("head_tilt", 0.0),
-                    head_yaw=metrics["posture"].get("head_yaw", 0.0),
-                    head_pitch=metrics["posture"].get("head_pitch", 0.0)
-                )
-                
-                self._check_alerts(metrics)
-            
-            frame = self._draw_status_on_frame(frame, metrics)
-            
-            self.frame_ready.emit(frame.copy())
-            self.metrics_ready.emit(metrics)
-            
-            import time
-            time.sleep(0.03)
-    
-    def _check_alerts(self, metrics: dict):
-        import time
-        current_time = time.time()
-        
-        fatigue = metrics.get("fatigue", {})
-        if fatigue.get("is_eyes_closed", False) or fatigue.get("is_yawning", False):
-            if current_time - self._last_alert_time["fatigue"] > self.config["alert"]["cooldown_period"]:
-                self._last_alert_time["fatigue"] = current_time
-                if self.config["alert"]["voice_enabled"]:
-                    self.voice_alert.alert_fatigue()
-                if self.config["alert"]["visual_enabled"]:
-                    message = "检测到疲劳！请休息一下"
-                    self.alert_signal.emit(message, "warning")
-        
-        posture = metrics.get("posture", {})
-        if posture.get("is_bad_posture", False):
-            if current_time - self._last_alert_time["posture"] > self.config["alert"]["cooldown_period"]:
-                self._last_alert_time["posture"] = current_time
-                issues = posture.get("current_issues", [])
-                if self.config["alert"]["voice_enabled"]:
-                    self.voice_alert.alert_posture(issues)
-                if self.config["alert"]["visual_enabled"]:
-                    message = f"不良坐姿: {', '.join(issues)}" if issues else "请调整坐姿"
-                    self.alert_signal.emit(message, "error")
-        
-        focus = metrics.get("focus", {})
-        if focus.get("is_distracted", False):
-            if current_time - self._last_alert_time["distraction"] > self.config["alert"]["cooldown_period"]:
-                self._last_alert_time["distraction"] = current_time
-                if self.config["alert"]["visual_enabled"]:
-                    message = "检测到分心，请专注"
-                    self.alert_signal.emit(message, "warning")
-    
-    def _draw_status_on_frame(self, frame: np.ndarray, metrics: dict) -> np.ndarray:
-        h, w = frame.shape[:2]
-        
-        overlay = frame.copy()
-        cv2.rectangle(overlay, (10, 10), (300, 120), (0, 0, 0), -1)
-        cv2.addWeighted(overlay, 0.6, frame, 0.4, 0, frame)
-        
-        fatigue = metrics.get("fatigue", {})
-        posture = metrics.get("posture", {})
-        focus = metrics.get("focus", {})
-        
-        face_detected = metrics.get("face_detected", False)
-        pose_detected = metrics.get("pose_detected", False)
-        
-        status_color = (0, 255, 0) if (face_detected and pose_detected) else (0, 0, 255)
-        status_text = "检测正常" if (face_detected and pose_detected) else "未检测到"
-        cv2.putText(frame, f"状态: {status_text}", (20, 35), 
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, status_color, 2)
-        
-        if metrics["ear"]["avg_ear"] > 0:
-            cv2.putText(frame, f"EAR: {metrics['ear']['avg_ear']:.3f}", (20, 60),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-        
-        cv2.putText(frame, f"MAR: {metrics['mar']:.3f}", (20, 80),
-                   cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
-        
-        if fatigue:
-            fatigue_score = fatigue.get("fatigue_score", 0.0)
-            fatigue_color = (0, 255, 0) if fatigue_score < 0.3 else (0, 0, 255)
-            cv2.putText(frame, f"疲劳: {int(fatigue_score * 100)}%", (20, 100),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, fatigue_color, 1)
-        
-        return frame
-    
-    def reset_session(self):
-        if self.report_generator.current_session:
-            self.report_generator.end_current_session()
-            self.report_generator.save_session_json()
-        
-        self.fatigue_detector.reset()
-        self.posture_detector.reset()
-        self.focus_analyzer.reset()
-        self.report_generator.start_new_session()
-        
-        self._last_alert_time = {
-            "fatigue": 0,
-            "posture": 0,
-            "distraction": 0
-        }
-    
-    def save_report(self) -> str:
-        if self.report_generator.current_session:
-            self.report_generator.end_current_session()
-            self.report_generator.save_session_json()
-        
-        return self.report_generator.save_report()
-    
-    def update_config(self, config: dict):
-        self.config = config
-        self.fatigue_detector.ear_threshold = config["detection"]["ear_threshold"]
-        self.fatigue_detector.mar_threshold = config["detection"]["mar_threshold"]
-        self.posture_detector.head_tilt_threshold = config["detection"]["head_tilt_threshold"]
-        self.posture_detector.head_yaw_threshold = config["detection"]["head_yaw_threshold"]
-        self.posture_detector.head_pitch_threshold = config["detection"]["head_pitch_threshold"]
-        
-        self.voice_alert.set_enabled(config["alert"]["voice_enabled"])
-        self.voice_alert.set_cooldown(config["alert"]["cooldown_period"])
-        self.voice_alert.set_voice_rate(config["alert"]["voice_rate"])
-        self.voice_alert.set_voice_volume(config["alert"]["voice_volume"])
-        
-        if config["display"]["camera_index"] != self.camera_index:
-            self.camera_index = config["display"]["camera_index"]
-            self._start_camera()
-    
-    def get_current_stats(self) -> dict:
-        return {
-            "fatigue_detector": self.fatigue_detector,
-            "posture_detector": self.posture_detector,
-            "focus_analyzer": self.focus_analyzer
-        }
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         
-        self.config = self._get_default_config()
+        self._config = self._get_default_config()
+        self._coordinator: Optional[DetectionCoordinator] = None
+        self._signal_bridge = SignalBridge()
+        
+        self._is_detecting = False
+        self._is_paused = False
+        
+        self._init_signal_connections()
         self._init_ui()
         self._init_menu()
         self._init_toolbar()
         self._init_statusbar()
-        
-        self.detection_worker = None
-        self._is_detecting = False
-        self._is_paused = False
     
-    def _get_default_config(self) -> dict:
-        return {
-            "detection": {
-                "ear_threshold": 0.25,
-                "mar_threshold": 0.6,
-                "head_tilt_threshold": 15.0,
-                "head_yaw_threshold": 20.0,
-                "head_pitch_threshold": 25.0,
-                "forward_head_threshold": 0.08
-            },
-            "alert": {
-                "cooldown_period": 5.0,
-                "voice_enabled": True,
-                "visual_enabled": True,
-                "voice_rate": 150,
-                "voice_volume": 0.8
-            },
-            "display": {
-                "show_landmarks": True,
-                "show_eye_contours": True,
-                "show_mouth_contour": True,
-                "camera_index": 0
-            }
-        }
+    def _get_default_config(self) -> CoordinatorConfig:
+        return CoordinatorConfig(
+            camera_index=0,
+            camera_width=1280,
+            camera_height=720,
+            camera_fps=30,
+            ear_threshold=0.25,
+            mar_threshold=0.6,
+            head_tilt_threshold=15.0,
+            head_yaw_threshold=20.0,
+            head_pitch_threshold=25.0,
+            alert_cooldown=5.0,
+            voice_enabled=True,
+            visual_enabled=True,
+            show_landmarks=True,
+            show_eye_contours=True,
+            show_mouth_contour=True
+        )
+    
+    def _init_signal_connections(self):
+        self._signal_bridge.frame_ready.connect(self._on_frame_ready)
+        self._signal_bridge.metrics_ready.connect(self._on_metrics_ready)
+        self._signal_bridge.alert_signal.connect(self._on_alert)
     
     def _init_ui(self):
         self.setWindowTitle("智能坐姿矫正与专注度分析系统")
@@ -546,12 +244,13 @@ class MainWindow(QMainWindow):
         if self._is_detecting:
             return
         
-        self.detection_worker = DetectionWorker(self.config)
-        self.detection_worker.frame_ready.connect(self._on_frame_ready)
-        self.detection_worker.metrics_ready.connect(self._on_metrics_ready)
-        self.detection_worker.alert_signal.connect(self._on_alert)
+        self._coordinator = DetectionCoordinator(self._config)
         
-        self.detection_worker.start()
+        self._coordinator.frame_ready = lambda frame: self._signal_bridge.frame_ready.emit(frame)
+        self._coordinator.metrics_ready = lambda metrics: self._signal_bridge.metrics_ready.emit(metrics)
+        self._coordinator.alert_signal = lambda msg, typ: self._signal_bridge.alert_signal.emit(msg, typ)
+        
+        self._coordinator.start()
         
         self._is_detecting = True
         self._is_paused = False
@@ -561,17 +260,18 @@ class MainWindow(QMainWindow):
         self.detection_status_label.setStyleSheet("color: #28a745; font-weight: bold;")
     
     def _pause_detection(self):
-        if not self._is_detecting:
+        if not self._is_detecting or not self._coordinator:
             return
         
         if self._is_paused:
-            self.detection_worker.resume()
+            self._coordinator.resume()
             self._is_paused = False
             self.pause_btn_action.setText("⏸ 暂停")
             self.pause_action.setText("暂停检测(&P)")
             self.detection_status_label.setText("状态: 检测中")
+            self.detection_status_label.setStyleSheet("color: #28a745; font-weight: bold;")
         else:
-            self.detection_worker.pause()
+            self._coordinator.pause()
             self._is_paused = True
             self.pause_btn_action.setText("▶ 继续")
             self.pause_action.setText("继续检测(&P)")
@@ -582,8 +282,8 @@ class MainWindow(QMainWindow):
         if not self._is_detecting:
             return
         
-        if self.detection_worker:
-            self.detection_worker.stop()
+        if self._coordinator:
+            self._coordinator.stop()
         
         self._is_detecting = False
         self._is_paused = False
@@ -604,16 +304,16 @@ class MainWindow(QMainWindow):
             self.pause_action.setText("暂停检测(&P)")
     
     def _reset_session(self):
-        if self.detection_worker:
-            self.detection_worker.reset_session()
+        if self._coordinator:
+            self._coordinator.reset_session()
         
         self.status_widget.reset()
         
         QMessageBox.information(self, "提示", "会话已重置")
     
     def _generate_report(self):
-        if self.detection_worker:
-            report_path = self.detection_worker.save_report()
+        if self._coordinator:
+            report_path = self._coordinator.save_report()
             
             if report_path and os.path.exists(report_path):
                 QMessageBox.information(
@@ -630,13 +330,60 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "警告", "请先开始检测")
     
     def _show_settings(self):
-        dialog = SettingsDialog(self, self.config)
+        dialog_config = {
+            "detection": {
+                "ear_threshold": self._config.ear_threshold,
+                "mar_threshold": self._config.mar_threshold,
+                "head_tilt_threshold": self._config.head_tilt_threshold,
+                "head_yaw_threshold": self._config.head_yaw_threshold,
+                "head_pitch_threshold": self._config.head_pitch_threshold,
+                "forward_head_threshold": 0.08
+            },
+            "alert": {
+                "cooldown_period": self._config.alert_cooldown,
+                "voice_enabled": self._config.voice_enabled,
+                "visual_enabled": self._config.visual_enabled,
+                "voice_rate": 150,
+                "voice_volume": self._config.alert_cooldown if hasattr(self._config, 'voice_volume') else 0.8
+            },
+            "display": {
+                "show_landmarks": self._config.show_landmarks,
+                "show_eye_contours": self._config.show_eye_contours,
+                "show_mouth_contour": self._config.show_mouth_contour,
+                "camera_index": self._config.camera_index
+            }
+        }
+        
+        dialog = SettingsDialog(self, dialog_config)
         
         if dialog.exec_() == SettingsDialog.Accepted:
-            self.config = dialog.get_config()
+            new_config = dialog.get_config()
             
-            if self.detection_worker:
-                self.detection_worker.update_config(self.config)
+            self._config.ear_threshold = new_config["detection"]["ear_threshold"]
+            self._config.mar_threshold = new_config["detection"]["mar_threshold"]
+            self._config.head_tilt_threshold = new_config["detection"]["head_tilt_threshold"]
+            self._config.head_yaw_threshold = new_config["detection"]["head_yaw_threshold"]
+            self._config.head_pitch_threshold = new_config["detection"]["head_pitch_threshold"]
+            self._config.alert_cooldown = new_config["alert"]["cooldown_period"]
+            self._config.voice_enabled = new_config["alert"]["voice_enabled"]
+            self._config.show_landmarks = new_config["display"]["show_landmarks"]
+            self._config.show_eye_contours = new_config["display"]["show_eye_contours"]
+            self._config.show_mouth_contour = new_config["display"]["show_mouth_contour"]
+            self._config.camera_index = new_config["display"]["camera_index"]
+            
+            if self._coordinator:
+                self._coordinator.update_config(
+                    ear_threshold=self._config.ear_threshold,
+                    mar_threshold=self._config.mar_threshold,
+                    head_tilt_threshold=self._config.head_tilt_threshold,
+                    head_yaw_threshold=self._config.head_yaw_threshold,
+                    head_pitch_threshold=self._config.head_pitch_threshold,
+                    alert_cooldown=self._config.alert_cooldown,
+                    voice_enabled=self._config.voice_enabled,
+                    show_landmarks=self._config.show_landmarks,
+                    show_eye_contours=self._config.show_eye_contours,
+                    show_mouth_contour=self._config.show_mouth_contour
+                )
             
             QMessageBox.information(self, "设置已保存", "设置已更新，新设置将立即生效")
     
@@ -645,7 +392,7 @@ class MainWindow(QMainWindow):
             self,
             "关于",
             "智能坐姿矫正与专注度分析系统\n\n"
-            "版本: 1.0.0\n\n"
+            "版本: 2.0.0 (分层架构)\n\n"
             "功能:\n"
             "• 实时面部关键点检测\n"
             "• 身体骨骼姿态检测\n"
@@ -654,16 +401,21 @@ class MainWindow(QMainWindow):
             "• 专注度分析\n"
             "• 语音提醒\n"
             "• 每日健康报告\n\n"
+            "架构: 分层设计\n"
+            "• services/ - 后台服务层\n"
+            "• core/ - 核心算法层\n"
+            "• ui/ - 界面层\n"
+            "• utils/ - 工具层\n\n"
             "技术栈:\n"
             "• Python + PyQt5\n"
             "• OpenCV\n"
             "• MediaPipe"
         )
     
-    def _on_frame_ready(self, frame: np.ndarray):
+    def _on_frame_ready(self, frame: Any):
         self.video_widget.set_frame(frame)
     
-    def _on_metrics_ready(self, metrics: dict):
+    def _on_metrics_ready(self, metrics: Dict):
         fatigue = metrics.get("fatigue", {})
         posture = metrics.get("posture", {})
         focus = metrics.get("focus", {})
@@ -684,8 +436,9 @@ class MainWindow(QMainWindow):
             fatigue_level = self._get_fatigue_level(fatigue_score)
             self.status_widget.update_fatigue_status(fatigue_score, fatigue_level)
         
+        ear = metrics.get("ear", {"avg_ear": 0.0})
         self.status_widget.update_details(
-            ear=metrics["ear"].get("avg_ear", 0.0),
+            ear=ear.get("avg_ear", 0.0),
             mar=metrics.get("mar", 0.0),
             head_tilt=posture.get("head_tilt", 0.0),
             head_yaw=posture.get("head_yaw", 0.0),
@@ -742,7 +495,7 @@ class MainWindow(QMainWindow):
             return "极度疲劳"
     
     def closeEvent(self, event):
-        if self._is_detecting and self.detection_worker:
+        if self._is_detecting and self._coordinator:
             reply = QMessageBox.question(
                 self,
                 "确认退出",
@@ -754,6 +507,6 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             
-            self.detection_worker.stop()
+            self._coordinator.stop()
         
         event.accept()

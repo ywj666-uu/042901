@@ -4,10 +4,11 @@ from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                              QWidget)
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
+from typing import Dict, Any, Optional
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent=None, config: dict = None):
+    def __init__(self, parent: Any = None, config: Optional[Dict] = None):
         super().__init__(parent)
         self.setWindowTitle("设置")
         self.setMinimumWidth(500)
@@ -103,7 +104,7 @@ class SettingsDialog(QDialog):
         self.config = config or self._get_default_config()
         self._init_ui()
     
-    def _get_default_config(self) -> dict:
+    def _get_default_config(self) -> Dict:
         return {
             "detection": {
                 "ear_threshold": 0.25,
@@ -163,7 +164,7 @@ class SettingsDialog(QDialog):
         
         layout.addLayout(button_layout)
     
-    def _create_detection_tab(self) -> QWidget:
+    def _create_detection_tab(self) -> Any:
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setSpacing(15)
@@ -215,7 +216,7 @@ class SettingsDialog(QDialog):
         
         return widget
     
-    def _create_alert_tab(self) -> QWidget:
+    def _create_alert_tab(self) -> Any:
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setSpacing(15)
@@ -283,7 +284,7 @@ class SettingsDialog(QDialog):
         
         return widget
     
-    def _create_display_tab(self) -> QWidget:
+    def _create_display_tab(self) -> Any:
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setSpacing(15)
@@ -364,5 +365,5 @@ class SettingsDialog(QDialog):
         }
         self.accept()
     
-    def get_config(self) -> dict:
+    def get_config(self) -> Dict:
         return self.config

@@ -1,45 +1,48 @@
-import os
-import json
+import time
+import threading
+from typing import Optional, Callable, Dict, Any, List, Tuple
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
 from pathlib import Path
+import json
+import os
 
 
+@dataclass
 class SessionData:
-    def __init__(self):
-        self.session_id = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.start_time = datetime.now()
-        self.end_time: Optional[datetime] = None
-        self.duration: float = 0.0
-        
-        self.focus_duration: float = 0.0
-        self.distracted_duration: float = 0.0
-        self.distraction_count: int = 0
-        
-        self.avg_focus_score: float = 0.0
-        self.min_focus_score: float = 1.0
-        self.max_focus_score: float = 0.0
-        
-        self.avg_fatigue_score: float = 0.0
-        self.max_fatigue_score: float = 0.0
-        self.yawn_count: int = 0
-        self.eye_blink_count: int = 0
-        self.eyes_closed_total: float = 0.0
-        
-        self.avg_posture_score: float = 0.0
-        self.min_posture_score: float = 1.0
-        self.bad_posture_count: int = 0
-        self.bad_posture_total: float = 0.0
-        self.posture_issues: Dict[str, int] = {}
-        
-        self.avg_head_tilt: float = 0.0
-        self.avg_head_yaw: float = 0.0
-        self.avg_head_pitch: float = 0.0
-        
-        self._focus_samples: List[float] = []
-        self._fatigue_samples: List[float] = []
-        self._posture_samples: List[float] = []
-        
+    session_id: str = field(default_factory=lambda: datetime.now().strftime("%Y%m%d_%H%M%S"))
+    start_time: Any = field(default_factory=datetime.now)
+    end_time: Optional[Any] = None
+    duration: float = 0.0
+    
+    focus_duration: float = 0.0
+    distracted_duration: float = 0.0
+    distraction_count: int = 0
+    
+    avg_focus_score: float = 0.0
+    min_focus_score: float = 1.0
+    max_focus_score: float = 0.0
+    
+    avg_fatigue_score: float = 0.0
+    max_fatigue_score: float = 0.0
+    yawn_count: int = 0
+    eye_blink_count: int = 0
+    eyes_closed_total: float = 0.0
+    
+    avg_posture_score: float = 0.0
+    min_posture_score: float = 1.0
+    bad_posture_count: int = 0
+    bad_posture_total: float = 0.0
+    posture_issues: Dict[str, int] = field(default_factory=dict)
+    
+    avg_head_tilt: float = 0.0
+    avg_head_yaw: float = 0.0
+    avg_head_pitch: float = 0.0
+    
+    _focus_samples: List[float] = field(default_factory=list)
+    _fatigue_samples: List[float] = field(default_factory=list)
+    _posture_samples: List[float] = field(default_factory=list)
+    
     def end_session(self):
         self.end_time = datetime.now()
         if self.start_time:
@@ -69,9 +72,10 @@ class SessionData:
         self._fatigue_samples.append(fatigue_score)
         self._posture_samples.append(posture_score)
         
-        self.avg_head_tilt = (self.avg_head_tilt * len(self._posture_samples) + head_tilt) / (len(self._posture_samples) + 1)
-        self.avg_head_yaw = (self.avg_head_yaw * len(self._posture_samples) + head_yaw) / (len(self._posture_samples) + 1)
-        self.avg_head_pitch = (self.avg_head_pitch * len(self._posture_samples) + head_pitch) / (len(self._posture_samples) + 1)
+        sample_count = len(self._posture_samples)
+        self.avg_head_tilt = (self.avg_head_tilt * (sample_count - 1) + head_tilt) / sample_count
+        self.avg_head_yaw = (self.avg_head_yaw * (sample_count - 1) + head_yaw) / sample_count
+        self.avg_head_pitch = (self.avg_head_pitch * (sample_count - 1) + head_pitch) / sample_count
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -107,10 +111,15 @@ class SessionData:
         }
 
 
+@dataclass
 class DailyReport:
-    def __init__(self, date: datetime):
-        self.date = date
-        self.date_str = date.strftime("%Y-%m-%d")
+    date: Any
+    date_str: str = ""
+    
+    def __post_init__(self):
+        if not self.date_str:
+            self.date_str = self.date.strftime("%Y-%m-%d")
+        
         self.sessions: List[SessionData] = []
         
         self.total_duration: float = 0.0
@@ -127,7 +136,7 @@ class DailyReport:
         
         self.health_score: float = 0.0
         self.health_level: str = "待评估"
-        
+    
     def add_session(self, session: SessionData):
         self.sessions.append(session)
         self._calculate_daily_stats()
@@ -207,7 +216,7 @@ class DailyReport:
 
 
 class ReportGenerator:
-    def __init__(self, output_dir: str = None):
+    def __init__(self, output_dir: Optional[str] = None):
         if output_dir is None:
             output_dir = os.path.join(os.path.expanduser("~"), "PostureMonitor", "reports")
         
@@ -252,7 +261,7 @@ class ReportGenerator:
                             eyes_closed_total: float = 0.0,
                             bad_posture_count: int = 0,
                             bad_posture_total: float = 0.0,
-                            posture_issues: Dict[str, int] = None,
+                            posture_issues: Optional[Dict[str, int]] = None,
                             head_tilt: float = 0.0,
                             head_yaw: float = 0.0,
                             head_pitch: float = 0.0):
@@ -277,7 +286,7 @@ class ReportGenerator:
             for issue, count in posture_issues.items():
                 self.current_session.posture_issues[issue] = count
     
-    def generate_html_report(self, daily_report: DailyReport = None) -> str:
+    def generate_html_report(self, daily_report: Optional[DailyReport] = None) -> str:
         if daily_report is None:
             today = datetime.now()
             date_key = today.strftime("%Y-%m-%d")
@@ -617,23 +626,23 @@ class ReportGenerator:
                     </div>
 '''
         
-        html += '''
+        html += f'''
                 </div>
             </div>
         </div>
         
         <div class="footer">
-            <p>智能坐姿矫正与专注度分析系统 | 报告生成时间: {now}</p>
+            <p>智能坐姿矫正与专注度分析系统 | 报告生成时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
             <p>本报告仅供参考，如有持续不适请咨询专业医生</p>
         </div>
     </div>
 </body>
 </html>
-'''.format(now=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+'''
         
         return html
     
-    def save_report(self, filename: str = None) -> str:
+    def save_report(self, filename: Optional[str] = None) -> str:
         if not filename:
             today = datetime.now().strftime("%Y-%m-%d")
             filename = f"report_{today}.html"
@@ -647,7 +656,7 @@ class ReportGenerator:
         
         return str(file_path)
     
-    def save_session_json(self, session: SessionData = None) -> str:
+    def save_session_json(self, session: Optional[SessionData] = None) -> str:
         if session is None:
             session = self.current_session
         

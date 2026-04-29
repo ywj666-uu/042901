@@ -1,6 +1,6 @@
 import time
 from collections import deque
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple, Optional, Any
 
 
 class PostureDetector:
@@ -23,24 +23,25 @@ class PostureDetector:
         self.forward_head_threshold = forward_head_threshold
         self.shoulder_symmetry_threshold = shoulder_symmetry_threshold
         
-        self.head_tilt_history = deque(maxlen=history_size)
-        self.head_yaw_history = deque(maxlen=history_size)
-        self.head_pitch_history = deque(maxlen=history_size)
-        self.forward_head_history = deque(maxlen=history_size)
-        self.shoulder_symmetry_history = deque(maxlen=history_size)
+        self.head_tilt_history: Any = deque(maxlen=history_size)
+        self.head_yaw_history: Any = deque(maxlen=history_size)
+        self.head_pitch_history: Any = deque(maxlen=history_size)
+        self.forward_head_history: Any = deque(maxlen=history_size)
+        self.shoulder_symmetry_history: Any = deque(maxlen=history_size)
         
-        self.bad_posture_start_time = None
-        self.bad_posture_duration = 0.0
-        self.bad_posture_total = 0.0
-        self.bad_posture_count = 0
+        self.bad_posture_start_time: Optional[float] = None
+        self.bad_posture_duration: float = 0.0
+        self.bad_posture_total: float = 0.0
+        self.bad_posture_count: int = 0
         
-        self.is_bad_posture = False
-        self.current_issues = []
+        self.is_bad_posture: bool = False
+        self.current_issues: List[str] = []
         
-        self.posture_score = 1.0
-        
-    def update(self, head_angles: Tuple[float, float, float],
-               pose_metrics: Dict) -> Dict:
+        self.posture_score: float = 1.0
+    
+    def update(self, 
+               head_angles: Tuple[float, float, float],
+               pose_metrics: Dict[str, Any]) -> Dict[str, Any]:
         pitch, yaw, roll = head_angles
         current_time = time.time()
         
@@ -57,7 +58,7 @@ class PostureDetector:
         self.forward_head_history.append(forward_head)
         self.shoulder_symmetry_history.append(shoulder_symmetry)
         
-        issues = []
+        issues: List[str] = []
         
         if head_tilt > self.head_tilt_threshold:
             issues.append("歪头")
@@ -111,17 +112,25 @@ class PostureDetector:
     def _calculate_posture_score(self, head_tilt: float, head_yaw: float,
                                   head_pitch: float, forward_head: float,
                                   shoulder_symmetry: float) -> float:
-        score = 1.0
+        score: float = 1.0
         
-        tilt_penalty = min(0.3, (head_tilt / self.head_tilt_threshold) * 0.15) if head_tilt > self.head_tilt_threshold * 0.5 else 0.0
+        tilt_penalty: float = 0.0
+        if head_tilt > self.head_tilt_threshold * 0.5:
+            tilt_penalty = min(0.3, (head_tilt / self.head_tilt_threshold) * 0.15)
         
-        yaw_penalty = min(0.2, (head_yaw / self.head_yaw_threshold) * 0.1) if head_yaw > self.head_yaw_threshold * 0.5 else 0.0
+        yaw_penalty: float = 0.0
+        if head_yaw > self.head_yaw_threshold * 0.5:
+            yaw_penalty = min(0.2, (head_yaw / self.head_yaw_threshold) * 0.1)
         
-        pitch_penalty = min(0.3, (head_pitch / self.head_pitch_threshold) * 0.15) if head_pitch > self.head_pitch_threshold * 0.5 else 0.0
+        pitch_penalty: float = 0.0
+        if head_pitch > self.head_pitch_threshold * 0.5:
+            pitch_penalty = min(0.3, (head_pitch / self.head_pitch_threshold) * 0.15)
         
-        forward_penalty = min(0.2, (forward_head / self.forward_head_threshold) * 0.1) if forward_head > self.forward_head_threshold * 0.5 else 0.0
+        forward_penalty: float = 0.0
+        if forward_head > self.forward_head_threshold * 0.5:
+            forward_penalty = min(0.2, (forward_head / self.forward_head_threshold) * 0.1)
         
-        shoulder_penalty = min(0.2, (1.0 - shoulder_symmetry) * 0.4)
+        shoulder_penalty: float = min(0.2, (1.0 - shoulder_symmetry) * 0.4)
         
         total_penalty = tilt_penalty + yaw_penalty + pitch_penalty + forward_penalty + shoulder_penalty
         
@@ -148,7 +157,7 @@ class PostureDetector:
         else:
             return (0, 0, 255)
     
-    def get_average_metrics(self) -> Dict:
+    def get_average_metrics(self) -> Dict[str, float]:
         if not self.head_tilt_history:
             return {
                 "avg_head_tilt": 0.0,
@@ -166,7 +175,7 @@ class PostureDetector:
             "avg_shoulder_symmetry": sum(self.shoulder_symmetry_history) / len(self.shoulder_symmetry_history)
         }
     
-    def reset(self):
+    def reset(self) -> None:
         self.head_tilt_history.clear()
         self.head_yaw_history.clear()
         self.head_pitch_history.clear()
