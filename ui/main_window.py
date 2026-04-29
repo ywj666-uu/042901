@@ -11,7 +11,10 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal, QObject, QSize
 from PyQt5.QtGui import QFont, QIcon, QColor
 
-from services import DetectionCoordinator, CoordinatorConfig
+from services import (
+    ServiceFactory, ServiceConfig, DetectionCoordinator,
+    EventBus, EventType, Event, global_event_bus
+)
 from .video_widget import VideoWidget
 from .status_widget import StatusWidget
 from .settings_dialog import SettingsDialog
@@ -21,27 +24,32 @@ class SignalBridge(QObject):
     frame_ready = pyqtSignal(object)
     metrics_ready = pyqtSignal(dict)
     alert_signal = pyqtSignal(str, str)
+    state_changed = pyqtSignal(str, dict)
 
 
 class MainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, event_bus: Optional[EventBus] = None):
         super().__init__()
         
-        self._config = self._get_default_config()
+        self._event_bus = event_bus or global_event_bus
+        self._service_factory: Optional[ServiceFactory] = None
         self._coordinator: Optional[DetectionCoordinator] = None
         self._signal_bridge = SignalBridge()
         
         self._is_detecting = False
         self._is_paused = False
         
+        self._config = self._get_default_config()
+        
         self._init_signal_connections()
+        self._subscribe_to_event_bus()
         self._init_ui()
         self._init_menu()
         self._init_toolbar()
         self._init_statusbar()
     
-    def _get_default_config(self) -> CoordinatorConfig:
-        return CoordinatorConfig(
+    def _get_default_config(self) -> ServiceConfig:
+        return ServiceConfig(
             camera_index=0,
             camera_width=1280,
             camera_height=720,
@@ -51,18 +59,50 @@ class MainWindow(QMainWindow):
             head_tilt_threshold=15.0,
             head_yaw_threshold=20.0,
             head_pitch_threshold=25.0,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
             alert_cooldown=5.0,
             voice_enabled=True,
             visual_enabled=True,
+            voice_rate=150,
+            voice_volume=0.8,
             show_landmarks=True,
             show_eye_contours=True,
-            show_mouth_contour=True
+            show_mouth_contour=True,
+            show_status_overlay=True
         )
     
     def _init_signal_connections(self):
         self._signal_bridge.frame_ready.connect(self._on_frame_ready)
         self._signal_bridge.metrics_ready.connect(self._on_metrics_ready)
         self._signal_bridge.alert_signal.connect(self._on_alert)
+        self._signal_bridge.state_changed.connect(self._on_state_changed)
+    
+    def _subscribe_to_event_bus(self):
+        def on_frame_ready(event: Event):
+            self._signal_bridge.frame_ready.emit(event.data)
+        
+        def on_metrics_ready(event: Event):
+            self._signal_bridge.metrics_ready.emit(event.data)
+        
+        def on_alert(event: Event):
+            if event.data:
+                self._signal_bridge.alert_signal.emit(
+                    event.data.get("message", ""),
+                    event.data.get("type", "warning")
+                )
+        
+        def on_state_changed(event: Event):
+            if event.data:
+                self._signal_bridge.state_changed.emit(
+                    event.data.get("state", ""),
+                    event.data.get("details", {})
+                )
+        
+        self._event_bus.subscribe(EventType.FRAME_READY, on_frame_ready)
+        self._event_bus.subscribe(EventType.METRICS_READY, on_metrics_ready)
+        self._event_bus.subscribe(EventType.ALERT, on_alert)
+        self._event_bus.subscribe(EventType.STATE_CHANGED, on_state_changed)
     
     def _init_ui(self):
         self.setWindowTitle("智能坐姿矫正与专注度分析系统")
@@ -244,11 +284,8 @@ class MainWindow(QMainWindow):
         if self._is_detecting:
             return
         
-        self._coordinator = DetectionCoordinator(self._config)
-        
-        self._coordinator.frame_ready = lambda frame: self._signal_bridge.frame_ready.emit(frame)
-        self._coordinator.metrics_ready = lambda metrics: self._signal_bridge.metrics_ready.emit(metrics)
-        self._coordinator.alert_signal = lambda msg, typ: self._signal_bridge.alert_signal.emit(msg, typ)
+        self._service_factory = ServiceFactory(self._config, self._event_bus)
+        self._coordinator = self._service_factory.create_coordinator()
         
         self._coordinator.start()
         
@@ -343,8 +380,8 @@ class MainWindow(QMainWindow):
                 "cooldown_period": self._config.alert_cooldown,
                 "voice_enabled": self._config.voice_enabled,
                 "visual_enabled": self._config.visual_enabled,
-                "voice_rate": 150,
-                "voice_volume": self._config.alert_cooldown if hasattr(self._config, 'voice_volume') else 0.8
+                "voice_rate": self._config.voice_rate,
+                "voice_volume": self._config.voice_volume
             },
             "display": {
                 "show_landmarks": self._config.show_landmarks,
@@ -372,27 +409,16 @@ class MainWindow(QMainWindow):
             self._config.camera_index = new_config["display"]["camera_index"]
             
             if self._coordinator:
-                self._coordinator.update_config(
-                    ear_threshold=self._config.ear_threshold,
-                    mar_threshold=self._config.mar_threshold,
-                    head_tilt_threshold=self._config.head_tilt_threshold,
-                    head_yaw_threshold=self._config.head_yaw_threshold,
-                    head_pitch_threshold=self._config.head_pitch_threshold,
-                    alert_cooldown=self._config.alert_cooldown,
-                    voice_enabled=self._config.voice_enabled,
-                    show_landmarks=self._config.show_landmarks,
-                    show_eye_contours=self._config.show_eye_contours,
-                    show_mouth_contour=self._config.show_mouth_contour
-                )
+                self._coordinator.set_alert_cooldown(self._config.alert_cooldown)
             
-            QMessageBox.information(self, "设置已保存", "设置已更新，新设置将立即生效")
+            QMessageBox.information(self, "设置已保存", "设置已更新，新设置将在下次启动时生效")
     
     def _show_about(self):
         QMessageBox.about(
             self,
             "关于",
             "智能坐姿矫正与专注度分析系统\n\n"
-            "版本: 2.0.0 (分层架构)\n\n"
+            "版本: 3.0.0 (依赖注入架构)\n\n"
             "功能:\n"
             "• 实时面部关键点检测\n"
             "• 身体骨骼姿态检测\n"
@@ -401,11 +427,11 @@ class MainWindow(QMainWindow):
             "• 专注度分析\n"
             "• 语音提醒\n"
             "• 每日健康报告\n\n"
-            "架构: 分层设计\n"
-            "• services/ - 后台服务层\n"
-            "• core/ - 核心算法层\n"
-            "• ui/ - 界面层\n"
-            "• utils/ - 工具层\n\n"
+            "架构: 依赖注入 + EventBus\n"
+            "• ServiceFactory - 服务工厂\n"
+            "• EventBus - 事件总线\n"
+            "• DetectionCoordinator - 依赖注入协调器\n"
+            "• 接口抽象: IVideoCaptureService, IDetectionService 等\n\n"
             "技术栈:\n"
             "• Python + PyQt5\n"
             "• OpenCV\n"
@@ -457,6 +483,9 @@ class MainWindow(QMainWindow):
     
     def _on_alert(self, message: str, alert_type: str):
         self.status_widget.show_alert(message, alert_type)
+    
+    def _on_state_changed(self, state: str, details: Dict):
+        pass
     
     def _get_focus_level(self, score: float) -> str:
         if score >= 0.8:

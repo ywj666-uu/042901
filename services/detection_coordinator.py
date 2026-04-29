@@ -1,38 +1,10 @@
 import threading
 import time
-from typing import Dict, Optional, Callable, Any
+from typing import Dict, Optional, Any, Tuple
 from dataclasses import dataclass, field
-from queue import Queue
+from abc import ABC, abstractmethod
 
-from .video_capture_service import VideoCaptureService
-from .detection_service import DetectionService, FaceDetectionResult, PoseDetectionResult
-from .frame_drawing_service import FrameDrawingService, DrawingConfig
-from .alert_service import AlertService, AlertConfig
-
-from core import FatigueDetector, PostureDetector, FocusAnalyzer
-from utils import ReportGenerator
-
-
-@dataclass
-class CoordinatorConfig:
-    camera_index: int = 0
-    camera_width: int = 1280
-    camera_height: int = 720
-    camera_fps: int = 30
-    
-    ear_threshold: float = 0.25
-    mar_threshold: float = 0.6
-    head_tilt_threshold: float = 15.0
-    head_yaw_threshold: float = 20.0
-    head_pitch_threshold: float = 25.0
-    
-    alert_cooldown: float = 5.0
-    voice_enabled: bool = True
-    visual_enabled: bool = True
-    
-    show_landmarks: bool = True
-    show_eye_contours: bool = True
-    show_mouth_contour: bool = True
+from .event_bus import EventBus, EventType, global_event_bus
 
 
 @dataclass
@@ -53,27 +25,130 @@ class DetectionMetrics:
     focus: Dict[str, Any] = field(default_factory=dict)
 
 
+class IVideoCaptureService(ABC):
+    @abstractmethod
+    def start(self) -> bool: pass
+    
+    @abstractmethod
+    def stop(self): pass
+    
+    @abstractmethod
+    def pause(self): pass
+    
+    @abstractmethod
+    def resume(self): pass
+    
+    @abstractmethod
+    def get_latest_frame(self) -> Tuple[bool, Any]: pass
+    
+    @abstractmethod
+    def is_running(self) -> bool: pass
+
+
+class IDetectionService(ABC):
+    @abstractmethod
+    def initialize(self) -> bool: pass
+    
+    @abstractmethod
+    def release(self): pass
+    
+    @abstractmethod
+    def detect_face(self, frame: Any) -> Any: pass
+    
+    @abstractmethod
+    def detect_pose(self, frame: Any) -> Any: pass
+
+
+class IFrameDrawingService(ABC):
+    @abstractmethod
+    def draw_all(self, *args, **kwargs) -> Any: pass
+
+
+class IAlertService(ABC):
+    @abstractmethod
+    def start(self): pass
+    
+    @abstractmethod
+    def stop(self): pass
+    
+    @abstractmethod
+    def alert_fatigue(self) -> bool: pass
+    
+    @abstractmethod
+    def alert_posture(self, issues: list = None) -> bool: pass
+
+
+class IFatigueDetector(ABC):
+    @abstractmethod
+    def update(self, ear: float, mar: float) -> Dict[str, Any]: pass
+    
+    @abstractmethod
+    def reset(self): pass
+
+
+class IPostureDetector(ABC):
+    @abstractmethod
+    def update(self, head_angles: Tuple[float, float, float], 
+               pose_metrics: Dict[str, Any]) -> Dict[str, Any]: pass
+    
+    @abstractmethod
+    def reset(self): pass
+
+
+class IFocusAnalyzer(ABC):
+    @abstractmethod
+    def update(self, is_eyes_closed: bool, is_yawning: bool, is_bad_posture: bool,
+               fatigue_score: float, posture_score: float) -> Dict[str, Any]: pass
+    
+    @abstractmethod
+    def reset(self): pass
+
+
+class IReportGenerator(ABC):
+    @abstractmethod
+    def start_new_session(self): pass
+    
+    @abstractmethod
+    def end_current_session(self): pass
+    
+    @abstractmethod
+    def update_session_data(self, **kwargs): pass
+    
+    @abstractmethod
+    def save_report(self) -> str: pass
+    
+    @abstractmethod
+    def save_session_json(self) -> str: pass
+
+
 class DetectionCoordinator:
-    def __init__(self, config: Optional[CoordinatorConfig] = None):
-        self.config = config or CoordinatorConfig()
+    def __init__(self,
+                 video_service: IVideoCaptureService,
+                 detection_service: IDetectionService,
+                 drawing_service: IFrameDrawingService,
+                 alert_service: IAlertService,
+                 fatigue_detector: IFatigueDetector,
+                 posture_detector: IPostureDetector,
+                 focus_analyzer: IFocusAnalyzer,
+                 report_generator: IReportGenerator,
+                 event_bus: Optional[EventBus] = None,
+                 coordinator_name: str = "DetectionCoordinator"):
+        
+        self._video_service = video_service
+        self._detection_service = detection_service
+        self._drawing_service = drawing_service
+        self._alert_service = alert_service
+        self._fatigue_detector = fatigue_detector
+        self._posture_detector = posture_detector
+        self._focus_analyzer = focus_analyzer
+        self._report_generator = report_generator
+        
+        self._event_bus = event_bus or global_event_bus
+        self._name = coordinator_name
         
         self._is_running = False
         self._is_paused = False
         self._lock = threading.Lock()
-        
-        self.frame_ready: Optional[Callable[[Any], None]] = None
-        self.metrics_ready: Optional[Callable[[Dict], None]] = None
-        self.alert_signal: Optional[Callable[[str, str], None]] = None
-        
-        self._video_service: Optional[VideoCaptureService] = None
-        self._detection_service: Optional[DetectionService] = None
-        self._drawing_service: Optional[FrameDrawingService] = None
-        self._alert_service: Optional[AlertService] = None
-        
-        self._fatigue_detector: Optional[FatigueDetector] = None
-        self._posture_detector: Optional[PostureDetector] = None
-        self._focus_analyzer: Optional[FocusAnalyzer] = None
-        self._report_generator: Optional[ReportGenerator] = None
         
         self._worker_thread: Optional[threading.Thread] = None
         
@@ -82,49 +157,11 @@ class DetectionCoordinator:
             "posture": 0.0,
             "distraction": 0.0
         }
+        
+        self._alert_cooldown: float = 5.0
     
-    def _initialize_services(self):
-        self._video_service = VideoCaptureService(
-            camera_index=self.config.camera_index,
-            width=self.config.camera_width,
-            height=self.config.camera_height,
-            fps=self.config.camera_fps
-        )
-        
-        self._detection_service = DetectionService(
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5
-        )
-        
-        drawing_config = DrawingConfig(
-            show_face_landmarks=self.config.show_landmarks,
-            show_pose_landmarks=self.config.show_landmarks,
-            show_eye_contours=self.config.show_eye_contours,
-            show_mouth_contour=self.config.show_mouth_contour
-        )
-        self._drawing_service = FrameDrawingService(drawing_config)
-        
-        alert_config = AlertConfig(
-            cooldown_period=self.config.alert_cooldown,
-            voice_enabled=self.config.voice_enabled,
-            visual_enabled=self.config.visual_enabled
-        )
-        self._alert_service = AlertService(alert_config)
-        
-        self._fatigue_detector = FatigueDetector(
-            ear_threshold=self.config.ear_threshold,
-            mar_threshold=self.config.mar_threshold
-        )
-        
-        self._posture_detector = PostureDetector(
-            head_tilt_threshold=self.config.head_tilt_threshold,
-            head_yaw_threshold=self.config.head_yaw_threshold,
-            head_pitch_threshold=self.config.head_pitch_threshold
-        )
-        
-        self._focus_analyzer = FocusAnalyzer()
-        
-        self._report_generator = ReportGenerator()
+    def set_alert_cooldown(self, cooldown: float):
+        self._alert_cooldown = cooldown
     
     def start(self) -> bool:
         with self._lock:
@@ -133,12 +170,14 @@ class DetectionCoordinator:
             self._is_running = True
             self._is_paused = False
         
-        self._initialize_services()
         self._detection_service.initialize()
         self._alert_service.start()
         self._report_generator.start_new_session()
         
         self._video_service.start()
+        
+        self._event_bus.publish_session_start(self._name)
+        self._event_bus.publish_state_changed(self._name, "running")
         
         self._worker_thread = threading.Thread(target=self._detection_loop, daemon=True)
         self._worker_thread.start()
@@ -148,10 +187,6 @@ class DetectionCoordinator:
     def _detection_loop(self):
         while self._is_running:
             if self._is_paused:
-                time.sleep(0.1)
-                continue
-            
-            if not self._video_service:
                 time.sleep(0.1)
                 continue
             
@@ -168,19 +203,13 @@ class DetectionCoordinator:
             
             self._update_report_generator(metrics)
             
-            if self.frame_ready:
-                self.frame_ready(frame_with_drawings)
-            
-            if self.metrics_ready:
-                self.metrics_ready(self._metrics_to_dict(metrics))
+            self._event_bus.publish_frame_ready(self._name, frame_with_drawings)
+            self._event_bus.publish_metrics_ready(self._name, self._metrics_to_dict(metrics))
             
             time.sleep(0.03)
     
     def _process_frame(self, frame: Any) -> DetectionMetrics:
         metrics = DetectionMetrics()
-        
-        if self._detection_service is None:
-            return metrics
         
         face_result = self._detection_service.detect_face(frame)
         metrics.face_detected = face_result.success
@@ -191,7 +220,7 @@ class DetectionCoordinator:
         pose_result = self._detection_service.detect_pose(frame)
         metrics.pose_detected = pose_result.success
         
-        if face_result.success and self._fatigue_detector:
+        if face_result.success:
             metrics.fatigue = self._fatigue_detector.update(
                 face_result.ear["avg_ear"],
                 face_result.mar
@@ -209,48 +238,42 @@ class DetectionCoordinator:
             "overall_posture_score": 1.0
         }
         
-        if self._posture_detector:
-            metrics.posture = self._posture_detector.update(
-                head_angles_tuple,
-                pose_metrics_data
-            )
+        metrics.posture = self._posture_detector.update(
+            head_angles_tuple,
+            pose_metrics_data
+        )
         
-        if self._focus_analyzer:
-            is_eyes_closed = metrics.fatigue.get("is_eyes_closed", False)
-            is_yawning = metrics.fatigue.get("is_yawning", False)
-            is_bad_posture = metrics.posture.get("is_bad_posture", False)
-            fatigue_score = metrics.fatigue.get("fatigue_score", 0.0)
-            posture_score = metrics.posture.get("posture_score", 1.0)
-            
-            metrics.focus = self._focus_analyzer.update(
-                is_eyes_closed,
-                is_yawning,
-                is_bad_posture,
-                fatigue_score,
-                posture_score
-            )
+        is_eyes_closed = metrics.fatigue.get("is_eyes_closed", False)
+        is_yawning = metrics.fatigue.get("is_yawning", False)
+        is_bad_posture = metrics.posture.get("is_bad_posture", False)
+        fatigue_score = metrics.fatigue.get("fatigue_score", 0.0)
+        posture_score = metrics.posture.get("posture_score", 1.0)
+        
+        metrics.focus = self._focus_analyzer.update(
+            is_eyes_closed,
+            is_yawning,
+            is_bad_posture,
+            fatigue_score,
+            posture_score
+        )
         
         return metrics
     
     def _draw_on_frame(self, frame: Any, metrics: DetectionMetrics) -> Any:
-        if not self._drawing_service:
-            return frame
-        
         face_landmarks = None
         pose_landmarks = None
         
-        if self._detection_service:
-            face_result = self._detection_service.detect_face(frame)
-            if face_result.success:
-                face_landmarks = face_result.landmarks
-            
-            pose_result = self._detection_service.detect_pose(frame)
-            if pose_result.success:
-                pose_landmarks = pose_result.landmarks
+        face_result = self._detection_service.detect_face(frame)
+        if face_result.success:
+            face_landmarks = face_result.landmarks
         
-        drawing_utils = self._detection_service.get_drawing_utils() if self._detection_service else None
-        face_connections = self._detection_service.get_face_mesh_connections() if self._detection_service else None
-        pose_connections = self._detection_service.get_pose_connections() if self._detection_service else None
+        pose_result = self._detection_service.detect_pose(frame)
+        if pose_result.success:
+            pose_landmarks = pose_result.landmarks
+        
+        drawing_utils = self._detection_service.get_drawing_utils() if hasattr(self._detection_service, 'get_drawing_utils') else None
+        face_connections = self._detection_service.get_face_mesh_connections() if hasattr(self._detection_service, 'get_face_mesh_connections') else None
+        pose_connections = self._detection_service.get_pose_connections() if hasattr(self._detection_service, 'get_pose_connections') else None
         
         is_warning = (
             metrics.fatigue.get("is_eyes_closed", False) or
@@ -285,40 +308,29 @@ class DetectionCoordinator:
     def _check_and_trigger_alerts(self, metrics: DetectionMetrics):
         current_time = time.time()
         
-        if not self._alert_service or not self.config.voice_enabled:
-            return
-        
         fatigue = metrics.fatigue
         if fatigue.get("is_eyes_closed", False) or fatigue.get("is_yawning", False):
-            if current_time - self._last_alert_time["fatigue"] > self.config.alert_cooldown:
+            if current_time - self._last_alert_time["fatigue"] > self._alert_cooldown:
                 self._last_alert_time["fatigue"] = current_time
                 self._alert_service.alert_fatigue()
-                
-                if self.alert_signal:
-                    self.alert_signal("检测到疲劳！请休息一下", "warning")
+                self._event_bus.publish_alert(self._name, "检测到疲劳！请休息一下", "warning")
         
         posture = metrics.posture
         if posture.get("is_bad_posture", False):
-            if current_time - self._last_alert_time["posture"] > self.config.alert_cooldown:
+            if current_time - self._last_alert_time["posture"] > self._alert_cooldown:
                 self._last_alert_time["posture"] = current_time
                 issues = posture.get("current_issues", [])
                 self._alert_service.alert_posture(issues)
-                
-                if self.alert_signal:
-                    issue_text = ", ".join(issues) if issues else "请调整坐姿"
-                    self.alert_signal(f"不良坐姿: {issue_text}", "error")
+                issue_text = ", ".join(issues) if issues else "请调整坐姿"
+                self._event_bus.publish_alert(self._name, f"不良坐姿: {issue_text}", "error")
         
         focus = metrics.focus
         if focus.get("is_distracted", False):
-            if current_time - self._last_alert_time["distraction"] > self.config.alert_cooldown:
+            if current_time - self._last_alert_time["distraction"] > self._alert_cooldown:
                 self._last_alert_time["distraction"] = current_time
-                if self.config.visual_enabled and self.alert_signal:
-                    self.alert_signal("检测到分心，请专注", "warning")
+                self._event_bus.publish_alert(self._name, "检测到分心，请专注", "warning")
     
     def _update_report_generator(self, metrics: DetectionMetrics):
-        if not self._report_generator:
-            return
-        
         focus_score = metrics.focus.get("focus_score", 0.0)
         fatigue_score = metrics.fatigue.get("fatigue_score", 0.0)
         posture_score = metrics.posture.get("posture_score", 1.0)
@@ -357,40 +369,33 @@ class DetectionCoordinator:
             self._is_running = False
             self._is_paused = False
         
-        if self._video_service:
-            self._video_service.stop()
+        self._video_service.stop()
+        self._alert_service.stop()
+        self._detection_service.release()
         
-        if self._alert_service:
-            self._alert_service.stop()
-        
-        if self._detection_service:
-            self._detection_service.release()
-        
-        if self._report_generator and self._report_generator.current_session:
+        if self._report_generator and hasattr(self._report_generator, 'current_session'):
             self._report_generator.end_current_session()
             self._report_generator.save_session_json()
+        
+        self._event_bus.publish_session_end(self._name)
+        self._event_bus.publish_state_changed(self._name, "stopped")
     
     def pause(self):
         self._is_paused = True
-        if self._video_service:
-            self._video_service.pause()
+        self._video_service.pause()
+        self._event_bus.publish_state_changed(self._name, "paused")
     
     def resume(self):
         self._is_paused = False
-        if self._video_service:
-            self._video_service.resume()
+        self._video_service.resume()
+        self._event_bus.publish_state_changed(self._name, "running")
     
     def reset_session(self):
-        if self._fatigue_detector:
-            self._fatigue_detector.reset()
+        self._fatigue_detector.reset()
+        self._posture_detector.reset()
+        self._focus_analyzer.reset()
         
-        if self._posture_detector:
-            self._posture_detector.reset()
-        
-        if self._focus_analyzer:
-            self._focus_analyzer.reset()
-        
-        if self._report_generator:
+        if self._report_generator and hasattr(self._report_generator, 'current_session'):
             if self._report_generator.current_session:
                 self._report_generator.end_current_session()
                 self._report_generator.save_session_json()
@@ -399,47 +404,18 @@ class DetectionCoordinator:
         for key in self._last_alert_time:
             self._last_alert_time[key] = 0.0
         
-        if self._alert_service:
+        if hasattr(self._alert_service, 'reset_cooldown'):
             self._alert_service.reset_cooldown()
     
     def save_report(self) -> str:
         if self._report_generator:
-            if self._report_generator.current_session:
+            if hasattr(self._report_generator, 'current_session') and self._report_generator.current_session:
                 self._report_generator.end_current_session()
                 self._report_generator.save_session_json()
             
             return self._report_generator.save_report()
         
         return ""
-    
-    def update_config(self, **kwargs):
-        for key, value in kwargs.items():
-            if hasattr(self.config, key):
-                setattr(self.config, key, value)
-        
-        if self._drawing_service:
-            self._drawing_service.update_config(
-                show_face_landmarks=kwargs.get("show_landmarks", self.config.show_landmarks),
-                show_pose_landmarks=kwargs.get("show_landmarks", self.config.show_landmarks),
-                show_eye_contours=kwargs.get("show_eye_contours", self.config.show_eye_contours),
-                show_mouth_contour=kwargs.get("show_mouth_contour", self.config.show_mouth_contour)
-            )
-        
-        if self._alert_service:
-            self._alert_service.update_config(
-                cooldown_period=kwargs.get("alert_cooldown", self.config.alert_cooldown),
-                voice_enabled=kwargs.get("voice_enabled", self.config.voice_enabled),
-                visual_enabled=kwargs.get("visual_enabled", self.config.visual_enabled)
-            )
-        
-        if self._fatigue_detector:
-            self._fatigue_detector.ear_threshold = kwargs.get("ear_threshold", self.config.ear_threshold)
-            self._fatigue_detector.mar_threshold = kwargs.get("mar_threshold", self.config.mar_threshold)
-        
-        if self._posture_detector:
-            self._posture_detector.head_tilt_threshold = kwargs.get("head_tilt_threshold", self.config.head_tilt_threshold)
-            self._posture_detector.head_yaw_threshold = kwargs.get("head_yaw_threshold", self.config.head_yaw_threshold)
-            self._posture_detector.head_pitch_threshold = kwargs.get("head_pitch_threshold", self.config.head_pitch_threshold)
     
     def is_running(self) -> bool:
         return self._is_running and not self._is_paused
