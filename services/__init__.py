@@ -35,6 +35,14 @@ from .cloud_sync_service import (
     SyncRecord, HealthReportData, EncryptionUtils,
     SYNC_STATUS_NAMES, ISyncProvider
 )
+from .context_aware_service import (
+    ContextAwareService, ContextConfig,
+    ArousalLevel, AROUSAL_LEVEL_NAMES,
+    ContextType,
+    ArousalMetrics, SessionMetrics, EnvironmentContext,
+    PraiseDecayConfig, EmergencyConfig,
+    EMERGENCY_MESSAGES_BY_DIALECT,
+)
 
 __all__ = [
     'EventBus', 'EventType', 'Event', 'global_event_bus',
@@ -89,5 +97,16 @@ __all__ = [
     'HealthReportData',
     'EncryptionUtils',
     'SYNC_STATUS_NAMES',
-    'ISyncProvider'
+    'ISyncProvider',
+    'ContextAwareService',
+    'ContextConfig',
+    'ArousalLevel',
+    'AROUSAL_LEVEL_NAMES',
+    'ContextType',
+    'ArousalMetrics',
+    'SessionMetrics',
+    'EnvironmentContext',
+    'PraiseDecayConfig',
+    'EmergencyConfig',
+    'EMERGENCY_MESSAGES_BY_DIALECT',
 ]
