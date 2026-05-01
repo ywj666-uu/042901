@@ -73,6 +73,22 @@ from .context_aware_service_v2 import (
     LightVisualPriorityConfig,
     StateBuffer
 )
+from .scene_detector import (
+    SceneDetector, SceneType, SceneConfig,
+    WORK_SCENE_CONFIG, LEISURE_SCENE_CONFIG,
+    HOLIDAY_SCENE_CONFIG, SLEEP_SCENE_CONFIG,
+    HOLIDAY_DIALECT_GUIDES,
+    ChangchunHolidayCalendar,
+    PostureStrictness,
+    SCENE_TYPE_NAMES,
+)
+from .scene_aware_coach import (
+    SceneAwareVirtualCoach,
+    SceneAwareCoachRenderer,
+    SceneAwareCoachState,
+    HOLIDAY_SCENE_DIALOGUES,
+    WORK_SCENE_DIALOGUES,
+)
 
 __all__ = [
     'EventBus', 'EventType', 'Event', 'global_event_bus',
@@ -173,4 +189,20 @@ __all__ = [
     'DebounceConfig',
     'LightVisualPriorityConfig',
     'StateBuffer',
+    'SceneDetector',
+    'SceneType',
+    'SceneConfig',
+    'WORK_SCENE_CONFIG',
+    'LEISURE_SCENE_CONFIG',
+    'HOLIDAY_SCENE_CONFIG',
+    'SLEEP_SCENE_CONFIG',
+    'HOLIDAY_DIALECT_GUIDES',
+    'ChangchunHolidayCalendar',
+    'PostureStrictness',
+    'SCENE_TYPE_NAMES',
+    'SceneAwareVirtualCoach',
+    'SceneAwareCoachRenderer',
+    'SceneAwareCoachState',
+    'HOLIDAY_SCENE_DIALOGUES',
+    'WORK_SCENE_DIALOGUES',
 ]
