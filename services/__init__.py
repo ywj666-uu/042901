@@ -28,7 +28,25 @@ from .smart_pomodoro_service import (
 from .ar_virtual_coach_service import (
     ARVirtualCoachService, ARCoachConfig, ReferencePosture,
     PostureDeviation, ARCoachResult, PostureAssessment,
-    POSTURE_ASSESSMENT_NAMES
+    POSTURE_ASSESSMENT_NAMES,
+    VirtualNortheastCoach, CoachMirrorRenderer,
+    CoachMood, CoachAction,
+    VirtualCoachAppearance, CoachInteraction,
+    NORTHEAST_DIALECT_GUIDES
+)
+from .changchun_weather_service import (
+    ChangchunWeatherService,
+    WeatherData, WeatherCondition,
+    LightRecommendation,
+    CHANGCHUN_SPRING_LIGHT_DATA,
+    CHANGCHUN_LOCATION,
+    WEATHER_CONDITION_NAMES,
+)
+from .full_scene_adaptation_service import (
+    FullSceneAdaptationService,
+    DynamicThresholds, DisplayAdjustment,
+    AdaptationState, AdaptationMode,
+    IAdaptationObserver,
 )
 from .cloud_sync_service import (
     CloudSyncService, SyncConfig, SyncStatus, SyncTarget,
@@ -101,6 +119,26 @@ __all__ = [
     'ARCoachResult',
     'PostureAssessment',
     'POSTURE_ASSESSMENT_NAMES',
+    'VirtualNortheastCoach',
+    'CoachMirrorRenderer',
+    'CoachMood',
+    'CoachAction',
+    'VirtualCoachAppearance',
+    'CoachInteraction',
+    'NORTHEAST_DIALECT_GUIDES',
+    'ChangchunWeatherService',
+    'WeatherData',
+    'WeatherCondition',
+    'LightRecommendation',
+    'CHANGCHUN_SPRING_LIGHT_DATA',
+    'CHANGCHUN_LOCATION',
+    'WEATHER_CONDITION_NAMES',
+    'FullSceneAdaptationService',
+    'DynamicThresholds',
+    'DisplayAdjustment',
+    'AdaptationState',
+    'AdaptationMode',
+    'IAdaptationObserver',
     'CloudSyncService',
     'SyncConfig',
     'SyncStatus',

@@ -1,397 +1,680 @@
 import time
-from typing import Dict, List, Tuple, Optional, Any
+import math
+from typing import Dict, List, Optional, Any, Callable, Tuple
 from dataclasses import dataclass, field
 from collections import deque
 from enum import Enum
+from abc import ABC, abstractmethod
 
 
-class PostureAssessment(Enum):
-    EXCELLENT = "excellent"
-    GOOD = "good"
-    FAIR = "fair"
-    POOR = "poor"
-    CRITICAL = "critical"
+class CoachMood(Enum):
+    FRIENDLY = "friendly"
+    ENCOURAGING = "encouraging"
+    SERIOUS = "serious"
+    URGENCY = "urgency"
 
 
-POSTURE_ASSESSMENT_NAMES = {
-    PostureAssessment.EXCELLENT: "完美",
-    PostureAssessment.GOOD: "良好",
-    PostureAssessment.FAIR: "一般",
-    PostureAssessment.POOR: "较差",
-    PostureAssessment.CRITICAL: "需调整",
+class CoachAction(Enum):
+    IDLE = "idle"
+    FOLLOWING = "following"
+    GUIDING = "guiding"
+    PRAISING = "praising"
+    WARNING = "warning"
+
+
+@dataclass
+class VirtualCoachAppearance:
+    name: str = "老铁"
+    full_name: str = "东北老铁"
+    description: str = "来自长春的健康教练"
+    
+    body_color: Tuple[int, int, int] = (255, 165, 0)
+    head_color: Tuple[int, int, int] = (255, 200, 150)
+    accent_color: Tuple[int, int, int] = (255, 87, 34)
+    
+    transparency: float = 0.6
+    scale_factor: float = 1.0
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    
+    has_hat: bool = True
+    hat_style: str = "baseball"
+    has_glasses: bool = False
+    has_smile: bool = True
+    
+    expression_intensity: float = 0.5
+
+
+@dataclass
+class PostureDeviationGuide:
+    deviation_type: str = ""
+    deviation_value: float = 0.0
+    threshold: float = 0.0
+    
+    is_critical: bool = False
+    
+    guide_direction: str = ""
+    guide_message_cn: str = ""
+    guide_message_dialect: str = ""
+    
+    coach_action: str = "point"
+    coach_expression: str = "serious"
+    
+    arrow_start: Tuple[float, float] = (0.0, 0.0)
+    arrow_end: Tuple[float, float] = (0.0, 0.0)
+    arrow_color: Tuple[int, int, int] = (0, 255, 0)
+
+
+@dataclass
+class CoachInteraction:
+    timestamp: float = field(default_factory=time.time)
+    
+    interaction_type: str = ""
+    coach_action: CoachAction = CoachAction.IDLE
+    coach_mood: CoachMood = CoachMood.FRIENDLY
+    
+    message_text: str = ""
+    dialect_message: str = ""
+    
+    is_positive: bool = True
+    requires_acknowledgment: bool = False
+
+
+NORTHEAST_DIALECT_GUIDES = {
+    "head_tilt_right": {
+        "cn": "请将头部摆正，不要向右倾斜",
+        "dialect": "我说老铁，头往右边歪干啥呢？给我摆正喽！",
+        "mood": CoachMood.SERIOUS,
+    },
+    "head_tilt_left": {
+        "cn": "请将头部摆正，不要向左倾斜",
+        "dialect": "往左边歪啥呢？给我坐直溜儿的！",
+        "mood": CoachMood.SERIOUS,
+    },
+    "head_down": {
+        "cn": "请抬头，不要低头",
+        "dialect": "别低头看手机！抬头挺胸，整得板正儿的！",
+        "mood": CoachMood.SERIOUS,
+    },
+    "head_forward": {
+        "cn": "请将头部向后收，不要探颈",
+        "dialect": "别往前伸脖子！给我收回来，像个小乌龟似的！",
+        "mood": CoachMood.SERIOUS,
+    },
+    "shoulder_uneven": {
+        "cn": "请保持双肩水平",
+        "dialect": "肩膀一高一低干啥呢？给我放平喽！",
+        "mood": CoachMood.SERIOUS,
+    },
+    "good_posture": {
+        "cn": "坐姿非常标准，继续保持！",
+        "dialect": "老铁，这姿势老帅了！整得挺标准啊！继续保持！",
+        "mood": CoachMood.ENCOURAGING,
+    },
+    "excellent_posture": {
+        "cn": "完美坐姿！太棒了！",
+        "dialect": "哎呀妈呀，这坐姿太板正了！必须给你点个赞！",
+        "mood": CoachMood.FRIENDLY,
+    },
+    "tired": {
+        "cn": "您看起来有些疲劳，建议休息一下",
+        "dialect": "瞅你这状态有点懵啊，歇会儿呗？别硬撑着！",
+        "mood": CoachMood.FRIENDLY,
+    },
+    "critical_fatigue": {
+        "cn": "检测到极度疲劳，请立即停止工作！",
+        "dialect": "哎呀妈呀，要栽了！赶紧醒醒！再这样下去要睡着了！",
+        "mood": CoachMood.URGENCY,
+    },
+    "break_reminder": {
+        "cn": "工作时间结束，建议休息一下",
+        "dialect": "干完了老铁！歇会儿去吧！起来溜达溜达！",
+        "mood": CoachMood.FRIENDLY,
+    },
+    "welcome": {
+        "cn": "欢迎使用智能坐姿矫正系统",
+        "dialect": "老铁，整挺好！我是东北老铁，以后咱一块儿整坐姿！",
+        "mood": CoachMood.FRIENDLY,
+    },
+    "eye_care_reminder": {
+        "cn": "环境光线较暗，建议开启护眼模式",
+        "dialect": "我说老铁，这屋儿有点暗啊，开点灯或者整个护眼模式呗？",
+        "mood": CoachMood.FRIENDLY,
+    },
 }
 
 
-@dataclass
-class ReferencePosture:
-    name: str = "标准坐姿"
-    head_pitch_range: Tuple[float, float] = (-10.0, 5.0)
-    head_yaw_range: Tuple[float, float] = (-10.0, 10.0)
-    head_roll_range: Tuple[float, float] = (-8.0, 8.0)
-    nose_to_shoulder_ratio: float = 0.15
-    shoulder_level_tolerance: float = 0.05
-
-
-@dataclass
-class ARCoachConfig:
-    coach_enabled: bool = True
-    show_reference_bones: bool = True
-    show_deviation_highlight: bool = True
-    show_assessment_text: bool = True
-    show_guidance_arrows: bool = True
-    transparency: float = 0.6
-    reference_color: Tuple[int, int, int] = (0, 191, 255)
-    user_color: Tuple[int, int, int] = (245, 117, 66)
-    warning_color: Tuple[int, int, int] = (0, 0, 255)
-    good_color: Tuple[int, int, int] = (0, 255, 0)
-    assessment_threshold_excellent: float = 0.9
-    assessment_threshold_good: float = 0.7
-    assessment_threshold_fair: float = 0.5
-    assessment_threshold_poor: float = 0.3
-
-
-@dataclass
-class PostureDeviation:
-    area: str
-    current_value: float
-    recommended_value: float
-    deviation_percent: float
-    is_critical: bool
-    guidance_direction: str
-    guidance_text: str
-
-
-@dataclass
-class ARCoachResult:
-    overall_score: float
-    overall_assessment: PostureAssessment
-    deviations: List[PostureDeviation]
-    head_pitch_score: float
-    head_yaw_score: float
-    head_roll_score: float
-    shoulder_level_score: float
-    forward_head_score: float
-
-
-class ARVirtualCoachService:
-    def __init__(self, config: Optional[ARCoachConfig] = None):
-        self.config = config or ARCoachConfig()
-        self._reference_posture = ReferencePosture()
-        self._score_history: Any = deque(maxlen=30)
-        self._last_assessment: Optional[ARCoachResult] = None
-    
-    def _get_cv2(self) -> Any:
-        import cv2
-        return cv2
-    
-    def _get_numpy(self) -> Any:
-        import numpy as np
-        return np
-    
-    def _get_mediapipe(self) -> Tuple[Any, Any]:
-        import mediapipe as mp
-        return mp.solutions.pose, mp.solutions.drawing_utils
-    
-    def _calculate_angle_score(self, 
-                                current: float, 
-                                min_range: float, 
-                                max_range: float) -> float:
-        ideal_mid = (min_range + max_range) / 2
-        range_width = max_range - min_range
+class ARCoachAnimation:
+    def __init__(self):
+        self._animation_time: float = 0.0
+        self._bounce_phase: float = 0.0
+        self._nod_phase: float = 0.0
+        self._wave_phase: float = 0.0
+        self._point_phase: float = 0.0
         
-        if range_width == 0:
-            return 1.0 if abs(current - ideal_mid) < 5 else 0.0
+        self._current_animation: str = "idle"
+        self._animation_speed: float = 1.0
+        self._animation_intensity: float = 0.5
+    
+    def update(self, delta_time: float):
+        self._animation_time += delta_time
         
-        deviation = abs(current - ideal_mid)
-        max_deviation = range_width / 2
+        self._bounce_phase = math.sin(self._animation_time * 2.0) * 0.3
+        self._nod_phase = math.sin(self._animation_time * 1.5) * 0.5
+        self._wave_phase = math.sin(self._animation_time * 3.0) * 0.8
+        self._point_phase = math.sin(self._animation_time * 2.5) * 0.6
+    
+    def get_bounce_offset(self) -> float:
+        return self._bounce_phase * self._animation_intensity * 5
+    
+    def get_nod_angle(self) -> float:
+        return self._nod_phase * self._animation_intensity * 10
+    
+    def get_wave_offset(self) -> Tuple[float, float]:
+        x = self._wave_phase * self._animation_intensity * 15
+        y = math.cos(self._animation_time * 3.0) * self._animation_intensity * 5
+        return x, y
+    
+    def get_point_animation(self) -> float:
+        return self._point_phase * self._animation_intensity
+    
+    def set_animation(self, animation_type: str, intensity: float = 0.5):
+        self._current_animation = animation_type
+        self._animation_intensity = intensity
         
-        if deviation <= max_deviation * 0.5:
-            return 1.0
-        elif deviation <= max_deviation:
-            return 1.0 - (deviation - max_deviation * 0.5) / (max_deviation * 0.5)
+        if animation_type == "praising":
+            self._animation_speed = 2.0
+            self._animation_intensity = 0.8
+        elif animation_type == "warning":
+            self._animation_speed = 3.0
+            self._animation_intensity = 1.0
+        elif animation_type == "guiding":
+            self._animation_speed = 1.5
+            self._animation_intensity = 0.6
         else:
-            return max(0.0, 1.0 - (deviation - max_deviation) / (max_deviation * 2))
+            self._animation_speed = 1.0
+            self._animation_intensity = 0.3
+
+
+class VirtualNortheastCoach:
+    def __init__(self):
+        self._appearance = VirtualCoachAppearance()
+        self._animation = ARCoachAnimation()
+        
+        self._current_mood: CoachMood = CoachMood.FRIENDLY
+        self._current_action: CoachAction = CoachAction.IDLE
+        
+        self._user_posture_state: Dict = {}
+        self._reference_pose: Dict = {}
+        
+        self._last_interaction_time: float = 0.0
+        self._interaction_cooldown: float = 3.0
+        
+        self._interaction_history: Any = deque(maxlen=50)
+        
+        self._on_interaction: Optional[Callable[[CoachInteraction], None]] = None
+        self._on_appearance_change: Optional[Callable[[VirtualCoachAppearance], None]] = None
+        
+        self._consecutive_good_posture_frames: int = 0
+        self._consecutive_bad_posture_frames: int = 0
+        
+        self._is_initialized: bool = False
+        self._show_welcome: bool = True
     
-    def _calculate_forward_head_score(self, ratio: float, ideal_ratio: float) -> float:
-        deviation = abs(ratio - ideal_ratio)
-        max_deviation = 0.1
-        
-        if deviation <= 0.05:
-            return 1.0
-        elif deviation <= max_deviation:
-            return 1.0 - (deviation - 0.05) / (max_deviation - 0.05) * 0.5
-        else:
-            return max(0.0, 0.5 - (deviation - max_deviation) / max_deviation * 0.5)
+    def set_on_interaction(self, callback: Callable[[CoachInteraction], None]):
+        self._on_interaction = callback
     
-    def _calculate_shoulder_level_score(self, level_diff: float, tolerance: float) -> float:
-        if level_diff <= tolerance:
-            return 1.0
-        elif level_diff <= tolerance * 2:
-            return 1.0 - (level_diff - tolerance) / tolerance
-        else:
-            return max(0.0, 0.0)
+    def set_on_appearance_change(self, callback: Callable[[VirtualCoachAppearance], None]):
+        self._on_appearance_change = callback
     
-    def _determine_assessment(self, score: float) -> PostureAssessment:
-        if score >= self.config.assessment_threshold_excellent:
-            return PostureAssessment.EXCELLENT
-        elif score >= self.config.assessment_threshold_good:
-            return PostureAssessment.GOOD
-        elif score >= self.config.assessment_threshold_fair:
-            return PostureAssessment.FAIR
-        elif score >= self.config.assessment_threshold_poor:
-            return PostureAssessment.POOR
-        else:
-            return PostureAssessment.CRITICAL
-    
-    def assess_posture(self,
-                        head_angles: Dict[str, float],
-                        pose_metrics: Dict[str, Any],
-                        landmarks: Any = None) -> ARCoachResult:
-        pitch = head_angles.get("pitch", 0.0)
-        yaw = head_angles.get("yaw", 0.0)
-        roll = head_angles.get("roll", 0.0)
+    def initialize(self):
+        if self._is_initialized:
+            return
         
-        forward_head = pose_metrics.get("forward_head_distance", 0.0)
-        shoulder_symmetry = pose_metrics.get("shoulder_symmetry", 1.0)
-        shoulder_level_diff = 1.0 - shoulder_symmetry
+        self._is_initialized = True
         
-        head_pitch_score = self._calculate_angle_score(
-            pitch, 
-            self._reference_posture.head_pitch_range[0],
-            self._reference_posture.head_pitch_range[1]
-        )
-        
-        head_yaw_score = self._calculate_angle_score(
-            yaw,
-            self._reference_posture.head_yaw_range[0],
-            self._reference_posture.head_yaw_range[1]
-        )
-        
-        head_roll_score = self._calculate_angle_score(
-            roll,
-            self._reference_posture.head_roll_range[0],
-            self._reference_posture.head_roll_range[1]
-        )
-        
-        forward_head_score = self._calculate_forward_head_score(
-            forward_head,
-            self._reference_posture.nose_to_shoulder_ratio
-        )
-        
-        shoulder_level_score = self._calculate_shoulder_level_score(
-            shoulder_level_diff,
-            self._reference_posture.shoulder_level_tolerance
-        )
-        
-        overall_score = (
-            head_pitch_score * 0.25 +
-            head_yaw_score * 0.2 +
-            head_roll_score * 0.2 +
-            forward_head_score * 0.2 +
-            shoulder_level_score * 0.15
-        )
-        
-        self._score_history.append(overall_score)
-        smoothed_score = sum(self._score_history) / len(self._score_history)
-        
-        deviations: List[PostureDeviation] = []
-        
-        if head_pitch_score < 0.7:
-            direction = "抬头" if pitch < self._reference_posture.head_pitch_range[0] else "低头"
-            deviations.append(PostureDeviation(
-                area="头部俯仰",
-                current_value=pitch,
-                recommended_value=(self._reference_posture.head_pitch_range[0] + 
-                                   self._reference_posture.head_pitch_range[1]) / 2,
-                deviation_percent=(1.0 - head_pitch_score) * 100,
-                is_critical=head_pitch_score < 0.4,
-                guidance_direction=direction,
-                guidance_text=f"请{direction}，保持平视"
-            ))
-        
-        if head_yaw_score < 0.7:
-            direction = "向左转" if yaw < self._reference_posture.head_yaw_range[0] else "向右转"
-            deviations.append(PostureDeviation(
-                area="头部转向",
-                current_value=yaw,
-                recommended_value=0.0,
-                deviation_percent=(1.0 - head_yaw_score) * 100,
-                is_critical=head_yaw_score < 0.4,
-                guidance_direction=direction,
-                guidance_text=f"请{direction}，面对前方"
-            ))
-        
-        if head_roll_score < 0.7:
-            direction = "左歪" if roll < 0 else "右歪"
-            deviations.append(PostureDeviation(
-                area="头部倾斜",
-                current_value=roll,
-                recommended_value=0.0,
-                deviation_percent=(1.0 - head_roll_score) * 100,
-                is_critical=head_roll_score < 0.4,
-                guidance_direction=direction,
-                guidance_text="请摆正头部"
-            ))
-        
-        if forward_head_score < 0.7:
-            deviations.append(PostureDeviation(
-                area="探颈",
-                current_value=forward_head,
-                recommended_value=self._reference_posture.nose_to_shoulder_ratio,
-                deviation_percent=(1.0 - forward_head_score) * 100,
-                is_critical=forward_head_score < 0.4,
-                guidance_direction="向后收",
-                guidance_text="请向后收下巴，避免探颈"
-            ))
-        
-        if shoulder_level_score < 0.7:
-            deviations.append(PostureDeviation(
-                area="肩部倾斜",
-                current_value=shoulder_level_diff,
-                recommended_value=0.0,
-                deviation_percent=(1.0 - shoulder_level_score) * 100,
-                is_critical=shoulder_level_score < 0.4,
-                guidance_direction="平衡",
-                guidance_text="请保持双肩水平"
-            ))
-        
-        result = ARCoachResult(
-            overall_score=smoothed_score,
-            overall_assessment=self._determine_assessment(smoothed_score),
-            deviations=deviations,
-            head_pitch_score=head_pitch_score,
-            head_yaw_score=head_yaw_score,
-            head_roll_score=head_roll_score,
-            shoulder_level_score=shoulder_level_score,
-            forward_head_score=forward_head_score
-        )
-        
-        self._last_assessment = result
-        return result
-    
-    def draw_virtual_coach(self,
-                            frame: Any,
-                            landmarks: Any,
-                            assessment: ARCoachResult,
-                            mp_pose: Any = None,
-                            mp_drawing: Any = None) -> Any:
-        if not self.config.coach_enabled:
-            return frame
-        
-        if landmarks is None:
-            return frame
-        
-        cv2 = self._get_cv2()
-        np = self._get_numpy()
-        
-        h, w = frame.shape[:2]
-        result_frame = frame.copy()
-        
-        if self.config.show_reference_bones and mp_drawing and mp_pose:
-            try:
-                overlay = frame.copy()
-                
-                pose_landmarks_spec = mp_drawing.DrawingSpec(
-                    color=self.config.reference_color,
-                    thickness=3,
-                    circle_radius=4
-                )
-                pose_connection_spec = mp_drawing.DrawingSpec(
-                    color=self.config.reference_color,
-                    thickness=2
-                )
-                
-                mp_drawing.draw_landmarks(
-                    overlay,
-                    landmarks,
-                    mp_pose.POSE_CONNECTIONS,
-                    pose_landmarks_spec,
-                    pose_connection_spec
-                )
-                
-                cv2.addWeighted(overlay, self.config.transparency, result_frame, 
-                              1.0 - self.config.transparency, 0, result_frame)
-                
-            except Exception as e:
-                print(f"绘制虚拟骨骼失败: {e}")
-        
-        if self.config.show_deviation_highlight and assessment.deviations:
-            critical_areas = [d for d in assessment.deviations if d.is_critical]
-            
-            if critical_areas:
-                cv2.rectangle(result_frame, (5, 5), (w - 5, h - 5),
-                             self.config.warning_color, thickness=4)
-        
-        if self.config.show_assessment_text:
-            assessment_name = POSTURE_ASSESSMENT_NAMES.get(
-                assessment.overall_assessment, "未知"
+        if self._show_welcome:
+            self._trigger_interaction(
+                interaction_type="welcome",
+                action=CoachAction.FOLLOWING,
+                mood=CoachMood.FRIENDLY,
+                guide_key="welcome",
+                is_positive=True
             )
+            self._show_welcome = False
+    
+    def update_posture_state(self,
+                             head_angles: Dict[str, float],
+                             shoulder_symmetry: float,
+                             forward_head_distance: float,
+                             is_good_posture: bool,
+                             user_landmarks: Any = None):
+        
+        self._user_posture_state = {
+            "head_pitch": head_angles.get("pitch", 0.0),
+            "head_yaw": head_angles.get("yaw", 0.0),
+            "head_roll": head_angles.get("roll", 0.0),
+            "shoulder_symmetry": shoulder_symmetry,
+            "forward_head_distance": forward_head_distance,
+            "is_good_posture": is_good_posture,
+        }
+        
+        if is_good_posture:
+            self._consecutive_good_posture_frames += 1
+            self._consecutive_bad_posture_frames = 0
             
-            if assessment.overall_assessment in [PostureAssessment.EXCELLENT, PostureAssessment.GOOD]:
-                text_color = self.config.good_color
-            elif assessment.overall_assessment == PostureAssessment.FAIR:
-                text_color = (0, 255, 255)
+            if self._consecutive_good_posture_frames == 30:
+                self._praise_user()
+            elif self._consecutive_good_posture_frames == 100:
+                self._praise_user_excellent()
+        else:
+            self._consecutive_bad_posture_frames += 1
+            self._consecutive_good_posture_frames = 0
+            
+            if self._consecutive_bad_posture_frames >= 15:
+                self._guide_user()
+        
+        self._update_coach_state()
+        self._animation.update(0.033)
+    
+    def _update_coach_state(self):
+        is_good = self._user_posture_state.get("is_good_posture", False)
+        head_roll = abs(self._user_posture_state.get("head_roll", 0.0))
+        head_pitch = self._user_posture_state.get("head_pitch", 0.0)
+        
+        if is_good:
+            if self._consecutive_good_posture_frames > 50:
+                self._current_mood = CoachMood.ENCOURAGING
+                self._current_action = CoachAction.PRAISING
             else:
-                text_color = self.config.warning_color
-            
-            score_text = f"姿势评分: {int(assessment.overall_score * 100)}%"
-            assessment_text = f"评估: {assessment_name}"
-            
-            y_offset = 140
-            
-            cv2.putText(result_frame, score_text, (20, y_offset),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, text_color, 2)
-            cv2.putText(result_frame, assessment_text, (20, y_offset + 25),
-                       cv2.FONT_HERSHEY_SIMPLEX, 0.6, text_color, 2)
-            
-            if self.config.show_guidance_arrows and assessment.deviations:
-                guide_y = y_offset + 55
-                for i, dev in enumerate(assessment.deviations[:3]):
-                    guide_text = dev.guidance_text
-                    color = self.config.warning_color if dev.is_critical else (0, 255, 255)
-                    cv2.putText(result_frame, f"→ {guide_text}", (20, guide_y + i * 20),
-                               cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1)
+                self._current_mood = CoachMood.FRIENDLY
+                self._current_action = CoachAction.FOLLOWING
+        else:
+            if self._consecutive_bad_posture_frames > 30:
+                self._current_mood = CoachMood.SERIOUS
+                self._current_action = CoachAction.GUIDING
+            elif self._consecutive_bad_posture_frames > 15:
+                self._current_mood = CoachMood.SERIOUS
+                self._current_action = CoachAction.WARNING
         
-        return result_frame
+        self._update_appearance_by_mood()
     
-    def get_last_assessment(self) -> Optional[ARCoachResult]:
-        return self._last_assessment
+    def _update_appearance_by_mood(self):
+        if self._current_mood == CoachMood.FRIENDLY:
+            self._appearance.expression_intensity = 0.3
+            self._appearance.accent_color = (255, 165, 0)
+            self._animation.set_animation("idle", 0.3)
+        elif self._current_mood == CoachMood.ENCOURAGING:
+            self._appearance.expression_intensity = 0.6
+            self._appearance.accent_color = (0, 255, 0)
+            self._animation.set_animation("praising", 0.8)
+        elif self._current_mood == CoachMood.SERIOUS:
+            self._appearance.expression_intensity = 0.8
+            self._appearance.accent_color = (255, 200, 0)
+            self._animation.set_animation("guiding", 0.6)
+        elif self._current_mood == CoachMood.URGENCY:
+            self._appearance.expression_intensity = 1.0
+            self._appearance.accent_color = (255, 0, 0)
+            self._animation.set_animation("warning", 1.0)
+        
+        if self._on_appearance_change:
+            self._on_appearance_change(self._appearance)
     
-    def get_guidance_summary(self) -> Dict[str, Any]:
-        if self._last_assessment is None:
-            return {
-                "has_issues": False,
-                "critical_count": 0,
-                "warnings": [],
-                "is_good_posture": True,
-                "score": 1.0,
-                "assessment": "未知"
-            }
-        
-        critical_count = len([d for d in self._last_assessment.deviations if d.is_critical])
-        warnings = [d.guidance_text for d in self._last_assessment.deviations]
-        
-        is_good_posture = (
-            self._last_assessment.overall_assessment in 
-            [PostureAssessment.EXCELLENT, PostureAssessment.GOOD]
+    def _praise_user(self):
+        self._trigger_interaction(
+            interaction_type="praise",
+            action=CoachAction.PRAISING,
+            mood=CoachMood.ENCOURAGING,
+            guide_key="good_posture",
+            is_positive=True
         )
+    
+    def _praise_user_excellent(self):
+        self._trigger_interaction(
+            interaction_type="excellent_praise",
+            action=CoachAction.PRAISING,
+            mood=CoachMood.FRIENDLY,
+            guide_key="excellent_posture",
+            is_positive=True
+        )
+    
+    def _guide_user(self):
+        head_roll = self._user_posture_state.get("head_roll", 0.0)
+        head_pitch = self._user_posture_state.get("head_pitch", 0.0)
+        shoulder_symmetry = self._user_posture_state.get("shoulder_symmetry", 1.0)
+        forward_head = self._user_posture_state.get("forward_head_distance", 0.0)
+        
+        guide_key = "head_down"
+        
+        if head_roll > 15.0:
+            guide_key = "head_tilt_right"
+        elif head_roll < -15.0:
+            guide_key = "head_tilt_left"
+        elif head_pitch > 25.0:
+            guide_key = "head_down"
+        elif forward_head > 0.08:
+            guide_key = "head_forward"
+        elif shoulder_symmetry < 0.9:
+            guide_key = "shoulder_uneven"
+        
+        self._trigger_interaction(
+            interaction_type="guide",
+            action=CoachAction.GUIDING,
+            mood=CoachMood.SERIOUS,
+            guide_key=guide_key,
+            is_positive=False
+        )
+    
+    def warn_critical_fatigue(self):
+        self._current_mood = CoachMood.URGENCY
+        self._current_action = CoachAction.WARNING
+        self._update_appearance_by_mood()
+        
+        self._trigger_interaction(
+            interaction_type="critical_fatigue",
+            action=CoachAction.WARNING,
+            mood=CoachMood.URGENCY,
+            guide_key="critical_fatigue",
+            is_positive=False,
+            requires_acknowledgment=True
+        )
+    
+    def remind_eye_care(self):
+        self._trigger_interaction(
+            interaction_type="eye_care",
+            action=CoachAction.GUIDING,
+            mood=CoachMood.FRIENDLY,
+            guide_key="eye_care_reminder",
+            is_positive=True
+        )
+    
+    def remind_break(self):
+        self._trigger_interaction(
+            interaction_type="break_reminder",
+            action=CoachAction.PRAISING,
+            mood=CoachMood.FRIENDLY,
+            guide_key="break_reminder",
+            is_positive=True
+        )
+    
+    def _trigger_interaction(self,
+                            interaction_type: str,
+                            action: CoachAction,
+                            mood: CoachMood,
+                            guide_key: str,
+                            is_positive: bool,
+                            requires_acknowledgment: bool = False):
+        
+        current_time = time.time()
+        
+        if (current_time - self._last_interaction_time < self._interaction_cooldown and
+            not requires_acknowledgment):
+            return
+        
+        guide_data = NORTHEAST_DIALECT_GUIDES.get(guide_key, {
+            "cn": "请调整坐姿",
+            "dialect": "给我整好喽！",
+            "mood": CoachMood.SERIOUS,
+        })
+        
+        interaction = CoachInteraction(
+            timestamp=current_time,
+            interaction_type=interaction_type,
+            coach_action=action,
+            coach_mood=mood,
+            message_text=guide_data["cn"],
+            dialect_message=guide_data["dialect"],
+            is_positive=is_positive,
+            requires_acknowledgment=requires_acknowledgment
+        )
+        
+        self._interaction_history.append(interaction)
+        self._last_interaction_time = current_time
+        
+        if self._on_interaction:
+            self._on_interaction(interaction)
+        
+        return interaction
+    
+    def get_coach_render_params(self) -> Dict[str, Any]:
+        bounce_offset = self._animation.get_bounce_offset()
+        nod_angle = self._animation.get_nod_angle()
+        wave_x, wave_y = self._animation.get_wave_offset()
         
         return {
-            "has_issues": len(self._last_assessment.deviations) > 0,
-            "critical_count": critical_count,
-            "warnings": warnings,
-            "is_good_posture": is_good_posture,
-            "score": self._last_assessment.overall_score,
-            "assessment": POSTURE_ASSESSMENT_NAMES.get(
-                self._last_assessment.overall_assessment, "未知"
-            )
+            "appearance": self._appearance,
+            "mood": self._current_mood,
+            "action": self._current_action,
+            "animation": {
+                "bounce_offset": bounce_offset,
+                "nod_angle": nod_angle,
+                "wave_x": wave_x,
+                "wave_y": wave_y,
+            },
+            "posture_state": self._user_posture_state,
+            "consecutive_good": self._consecutive_good_posture_frames,
+            "consecutive_bad": self._consecutive_bad_posture_frames,
         }
     
-    def update_config(self, **kwargs):
-        for key, value in kwargs.items():
-            if hasattr(self.config, key):
-                setattr(self.config, key, value)
+    def get_dialect_message(self, key: str) -> Dict[str, str]:
+        data = NORTHEAST_DIALECT_GUIDES.get(key, {
+            "cn": "",
+            "dialect": "",
+            "mood": CoachMood.FRIENDLY,
+        })
+        return {
+            "cn": data["cn"],
+            "dialect": data["dialect"],
+            "mood": data.get("mood", CoachMood.FRIENDLY).value,
+        }
+    
+    def get_interaction_history(self, count: int = 10) -> List[CoachInteraction]:
+        return list(self._interaction_history)[-count:]
     
     def reset(self):
-        self._score_history.clear()
-        self._last_assessment = None
+        self._consecutive_good_posture_frames = 0
+        self._consecutive_bad_posture_frames = 0
+        self._current_mood = CoachMood.FRIENDLY
+        self._current_action = CoachAction.IDLE
+        self._last_interaction_time = 0.0
+        self._update_appearance_by_mood()
+    
+    def get_appearance(self) -> VirtualCoachAppearance:
+        return self._appearance
+    
+    def get_current_mood(self) -> CoachMood:
+        return self._current_mood
+    
+    def get_current_action(self) -> CoachAction:
+        return self._current_action
+
+
+class CoachMirrorRenderer:
+    def __init__(self, coach: VirtualNortheastCoach):
+        self._coach = coach
+        self._user_landmarks = None
+        self._mirror_landmarks = None
+    
+    def set_user_landmarks(self, landmarks: Any):
+        self._user_landmarks = landmarks
+        self._generate_mirror_landmarks()
+    
+    def _generate_mirror_landmarks(self):
+        if self._user_landmarks is None:
+            return
+        
+        params = self._coach.get_coach_render_params()
+        bounce = params["animation"]["bounce_offset"]
+        nod_angle = params["animation"]["nod_angle"]
+        
+        self._mirror_landmarks = {
+            "base_offset": (0, bounce),
+            "nod_angle": nod_angle,
+            "is_good_posture": params["posture_state"].get("is_good_posture", False),
+        }
+    
+    def render_on_frame(self, frame: Any, user_landmarks: Any = None) -> Any:
+        if user_landmarks is not None:
+            self.set_user_landmarks(user_landmarks)
+        
+        try:
+            import cv2
+            import numpy as np
+            
+            h, w = frame.shape[:2]
+            overlay = frame.copy()
+            
+            params = self._coach.get_coach_render_params()
+            appearance = params["appearance"]
+            mood = params["mood"]
+            action = params["action"]
+            
+            coach_x = int(w * 0.85)
+            coach_y = int(h * 0.7)
+            bounce_offset = int(params["animation"]["bounce_offset"])
+            coach_y += bounce_offset
+            
+            coach_size = int(min(w, h) * 0.2 * appearance.scale_factor)
+            
+            body_color = appearance.body_color
+            head_color = appearance.head_color
+            accent_color = appearance.accent_color
+            
+            body_alpha = appearance.transparency
+            
+            if mood == CoachMood.URGENCY:
+                flash_intensity = abs(np.sin(time.time() * 5))
+                accent_color = (
+                    int(255 * flash_intensity),
+                    0,
+                    int(255 * (1 - flash_intensity))
+                )
+            
+            head_radius = coach_size // 4
+            cv2.circle(overlay, (coach_x, coach_y - coach_size // 2),
+                      head_radius, head_color, -1)
+            
+            body_top = coach_y - coach_size // 4
+            body_bottom = coach_y + coach_size // 2
+            body_left = coach_x - coach_size // 4
+            body_right = coach_x + coach_size // 4
+            cv2.rectangle(overlay, (body_left, body_top), (body_right, body_bottom),
+                         body_color, -1)
+            
+            if appearance.has_hat:
+                hat_y = coach_y - coach_size // 2 - head_radius
+                cv2.ellipse(overlay, (coach_x, hat_y + 10),
+                           (head_radius + 5, 8), 0, 0, 360, accent_color, -1)
+                cv2.rectangle(overlay,
+                             (coach_x - head_radius, hat_y - 15),
+                             (coach_x + head_radius, hat_y + 10),
+                             accent_color, -1)
+            
+            eye_y = coach_y - coach_size // 2
+            eye_offset = head_radius // 3
+            
+            if mood in [CoachMood.URGENCY, CoachMood.SERIOUS]:
+                cv2.line(overlay,
+                        (coach_x - eye_offset - 5, eye_y - 5),
+                        (coach_x - eye_offset + 5, eye_y - 10),
+                        (0, 0, 0), 2)
+                cv2.line(overlay,
+                        (coach_x + eye_offset - 5, eye_y - 10),
+                        (coach_x + eye_offset + 5, eye_y - 5),
+                        (0, 0, 0), 2)
+            else:
+                cv2.circle(overlay, (coach_x - eye_offset, eye_y - 3), 3, (0, 0, 0), -1)
+                cv2.circle(overlay, (coach_x + eye_offset, eye_y - 3), 3, (0, 0, 0), -1)
+            
+            if appearance.has_smile:
+                smile_start = (coach_x - eye_offset, eye_y + 10)
+                smile_end = (coach_x + eye_offset, eye_y + 10)
+                smile_radius = eye_offset
+                
+                if mood == CoachMood.FRIENDLY or mood == CoachMood.ENCOURAGING:
+                    cv2.ellipse(overlay, (coach_x, eye_y + 8),
+                               (smile_radius, smile_radius // 2), 0, 0, 180, (0, 0, 0), 2)
+                elif mood == CoachMood.SERIOUS:
+                    cv2.line(overlay, smile_start, smile_end, (0, 0, 0), 2)
+                elif mood == CoachMood.URGENCY:
+                    cv2.ellipse(overlay, (coach_x, eye_y + 15),
+                               (smile_radius, smile_radius // 2), 0, 180, 360, (0, 0, 0), 2)
+            
+            if action in [CoachAction.PRAISING, CoachAction.GUIDING]:
+                wave_x, wave_y = params["animation"]["wave_x"], params["animation"]["wave_y"]
+                hand_x = int(coach_x + coach_size // 3 + wave_x)
+                hand_y = int(coach_y + wave_y)
+                
+                if action == CoachAction.PRAISING:
+                    thumb_tip = (hand_x, hand_y - 30)
+                    cv2.line(overlay, (hand_x, hand_y), thumb_tip, accent_color, 4)
+                    cv2.circle(overlay, thumb_tip, 6, accent_color, -1)
+                    
+                    cv2.putText(overlay, "👍", (hand_x - 15, hand_y - 35),
+                               cv2.FONT_HERSHEY_SIMPLEX, 1.5, accent_color, 3)
+                else:
+                    cv2.arrowedLine(overlay, (hand_x, hand_y),
+                                   (hand_x - 40, hand_y - 40),
+                                   accent_color, 3, tipLength=0.3)
+            
+            status_text = ""
+            if mood == CoachMood.FRIENDLY:
+                status_text = "老铁说：整挺好！"
+            elif mood == CoachMood.ENCOURAGING:
+                status_text = "老铁说：继续保持！"
+            elif mood == CoachMood.SERIOUS:
+                status_text = "老铁说：给我整好喽！"
+            elif mood == CoachMood.URGENCY:
+                status_text = "老铁说：要栽了！醒醒！"
+            
+            text_y = coach_y + coach_size // 2 + 30
+            cv2.putText(overlay, status_text, (coach_x - 120, text_y),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.7, accent_color, 2)
+            
+            if action == CoachAction.GUIDING:
+                dev_guide = self._get_deviation_guide(params)
+                if dev_guide:
+                    guide_text = dev_guide.guide_message_dialect
+                    if guide_text and len(guide_text) > 15:
+                        guide_text = guide_text[:15] + "..."
+                    
+                    cv2.putText(overlay, guide_text,
+                               (10, h - 30),
+                               cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 165, 255), 2)
+            
+            cv2.addWeighted(overlay, body_alpha, frame, 1 - body_alpha, 0, frame)
+            
+            return frame
+            
+        except Exception as e:
+            print(f"Coach rendering error: {e}")
+            return frame
+    
+    def _get_deviation_guide(self, params: Dict) -> Optional[PostureDeviationGuide]:
+        posture = params["posture_state"]
+        
+        head_roll = posture.get("head_roll", 0.0)
+        head_pitch = posture.get("head_pitch", 0.0)
+        shoulder_symmetry = posture.get("shoulder_symmetry", 1.0)
+        forward_head = posture.get("forward_head_distance", 0.0)
+        
+        guide_key = None
+        
+        if abs(head_roll) > 15.0:
+            guide_key = "head_tilt_right" if head_roll > 0 else "head_tilt_left"
+        elif head_pitch > 25.0:
+            guide_key = "head_down"
+        elif forward_head > 0.08:
+            guide_key = "head_forward"
+        elif shoulder_symmetry < 0.9:
+            guide_key = "shoulder_uneven"
+        
+        if guide_key:
+            guide_data = NORTHEAST_DIALECT_GUIDES.get(guide_key, {})
+            return PostureDeviationGuide(
+                deviation_type=guide_key,
+                guide_message_dialect=guide_data.get("dialect", ""),
+                guide_message_cn=guide_data.get("cn", ""),
+            )
+        
+        return None
